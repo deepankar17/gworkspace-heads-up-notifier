@@ -13,22 +13,23 @@ are our own borderless Tk windows:
 * they never take keyboard focus and follow the Windows light/dark setting;
 * while you present or run a full-screen app they wait (unless that kind may show then)
   and appear once you stop, unless cleared meanwhile.
+
+The stack logic here is shared with macOS: popup_mac.py draws the same banners as AppKit
+panels and plugs in through the hooks marked "window system" below.
 """
 
 from __future__ import annotations
 
-import ctypes
 import functools
 import logging
 import queue
+import sys
 import threading
 import time
-import winreg
-from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 
+from .osutil import quiet_now, work_area
 from .watcher import clip, meeting_lead
-from .winutil import foreground_window, quiet_now, user32 as _user32, window_thread, work_area
 
 log = logging.getLogger(__name__)
 
@@ -39,19 +40,26 @@ IDLE_TICK_MS, BUSY_TICK_MS = 500, 100
 SNOOZE_CHOICES = (("5 min", 5), ("15 min", 15), ("1 hour", 60))  # (link text, minutes)
 SNOOZE_FONT = ("Segoe UI Semibold", 8)
 
-_user32.GetParent.argtypes = [wintypes.HWND]
-_user32.GetParent.restype = wintypes.HWND
-_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-_user32.GetWindowLongW.restype = ctypes.c_long
-_user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-_user32.SetWindowLongW.restype = ctypes.c_long
-_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                 ctypes.c_int, ctypes.c_int, wintypes.UINT]
+if sys.platform == "win32":  # the Tk + Win32 window system; macOS: popup_mac.py
+    import ctypes
+    import winreg
+    from ctypes import wintypes
+
+    from .winutil import foreground_window, user32 as _user32, window_thread
+
+    _user32.GetParent.argtypes = [wintypes.HWND]
+    _user32.GetParent.restype = wintypes.HWND
+    _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.GetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    _user32.SetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    _HWND_TOPMOST = wintypes.HWND(-1)
 
 _GWL_EXSTYLE = -20
 _WS_EX_TOPMOST, _WS_EX_TOOLWINDOW, _WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
 _SW_SHOWNOACTIVATE = 4
-_HWND_TOPMOST = wintypes.HWND(-1)
 _SWP_NOSIZE, _SWP_NOACTIVATE = 0x1, 0x10
 
 
@@ -212,11 +220,36 @@ class PopupManager:
         self._held: list[Banner] = []  # may not show yet (presenting, alerts paused), oldest first; Tk thread
         self._bar: _MoreBar | None = None
         self.failed = False
+        self.scale = 1.0  # screen pixels per design pixel, set by the window system
+        self._start()
+
+    # -------------------------------------------------------------- window system (Tk + Win32)
+    # popup_mac.MacPopupManager replaces these with AppKit ones.
+
+    def _start(self) -> None:
+        """Start the window system; self.failed when banners cannot work."""
         self._thread_id = 0  # native id of the Tk thread, set when it starts
         fg = foreground_window()  # the user's window before any banner
         self._last_foreign = fg if fg and _user32.IsWindowVisible(fg) else None
         threading.Thread(target=self._run, name="popups", daemon=True).start()
         self._ready.wait(5)
+
+    def _after(self, ms: int, fn):
+        """Run fn in the banner thread after ms milliseconds."""
+        return self.root.after(ms, fn)
+
+    def _card(self, banner: Banner) -> "_Card":
+        return _Card(self, banner)
+
+    def _more_bar(self) -> "_MoreBar":
+        return _MoreBar(self)
+
+    def _theme(self) -> dict:
+        """The banner colours, following the light/dark setting."""
+        return _palette(dark_mode())
+
+    def _chime(self) -> None:
+        _play_sound()
 
     # -------------------------------------------------------------- public (any thread)
 
@@ -330,23 +363,23 @@ class PopupManager:
         except Exception:
             log.exception("banner update failed")
         # Banners can only steal focus while they exist; tick slowly when none are up.
-        self.root.after(BUSY_TICK_MS if self._cards or self._bar else IDLE_TICK_MS, self._drain)
+        self._after(BUSY_TICK_MS if self._cards or self._bar else IDLE_TICK_MS, self._drain)
 
     def _px(self, value: float) -> int:
         return int(round(value * self.scale))
 
     def _add(self, arrivals: list[Banner]) -> None:
         """Show a batch (oldest first): windows only for the visible slots, one sound."""
-        self._palette = _palette(dark_mode())  # follow theme changes
+        self._palette = self._theme()  # follow theme changes
         visible = [c.banner for c in self._cards]
         new_on_top, keep, self._waiting = plan_stack(arrivals, visible, self._waiting)
         for card in self._cards[keep:]:  # pushed behind the bar
             card.close(animate=False, relayout=False)  # also cancels its auto-close timer
-        new_cards = [_Card(self, banner) for banner in new_on_top]
+        new_cards = [self._card(banner) for banner in new_on_top]
         self._cards = new_cards + self._cards[:keep]
         self._layout(new=set(new_cards))
         if self._sound:
-            _play_sound()
+            self._chime()
 
     def _clear(self, match) -> None:
         """Close matching banners everywhere: on screen, waiting, snoozed and held back."""
@@ -364,13 +397,13 @@ class PopupManager:
 
     def _refill(self) -> None:
         while len(self._cards) < MAX_VISIBLE and self._waiting:
-            self._cards.append(_Card(self, self._waiting.pop(0)))
+            self._cards.append(self._card(self._waiting.pop(0)))
 
     def _layout(self, new: "set[_Card] | None" = None) -> None:
         width, gap, margin = self._px(BASE_W), self._px(BASE_GAP), self._px(BASE_MARGIN)
         if self._waiting:
             if self._bar is None:
-                self._bar = _MoreBar(self)
+                self._bar = self._more_bar()
             self._bar.set_count(len(self._waiting))
         elif self._bar is not None:
             self._bar.destroy()

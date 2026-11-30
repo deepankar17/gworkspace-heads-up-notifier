@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import sys
 import threading
 import tkinter as tk
 import webbrowser
@@ -31,6 +32,10 @@ BOOL_KEYS = ("mentions_include_direct_messages", "mentions_include_all", "notify
              "skip_when_chat_focused", "email_alerts", "email_include_cc", "calendar_alerts", "calendar_invites",
              "sound")
 LINK, MUTED, ERROR = "#0a64d8", "#6e6e73", "#b3261e"
+MAC = sys.platform == "darwin"
+HEADING_FONT = ("Helvetica Neue", 13, "bold") if MAC else ("Segoe UI Semibold", 10)
+TOKEN_NOTE = ("The token stays on this Mac, in your login Keychain." if MAC
+              else "The token stays on this PC, encrypted for your Windows account.")
 
 
 # ------------------------------------------------------------------ form <-> config
@@ -143,7 +148,7 @@ class SettingsWindow:
 
     @staticmethod
     def _heading(parent, text: str, first: bool = False):
-        ttk.Label(parent, text=text, font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(0 if first else 12, 4))
+        ttk.Label(parent, text=text, font=HEADING_FONT).pack(anchor="w", pady=(0 if first else 12, 4))
 
     def _check(self, parent, key: str, text: str, indent: int = 0, group: str | None = None):
         box = ttk.Checkbutton(parent, text=text, variable=self.vars[key])
@@ -194,7 +199,7 @@ class SettingsWindow:
         self.signout_button.pack(side="left", padx=(6, 0))
         ttk.Label(tab, wraplength=470, justify="left", foreground=MUTED, text=(
             "Sign-in opens in your browser (the Chrome profile of your Google Chat app when there "
-            "is one). The token stays on this PC, encrypted for your Windows account.")).pack(anchor="w", pady=(10, 0))
+            f"is one). {TOKEN_NOTE}")).pack(anchor="w", pady=(10, 0))
 
     def _alerts(self, tabs):
         tab = self._tab(tabs, "Alerts")
@@ -217,10 +222,11 @@ class SettingsWindow:
 
     def _banners(self, tabs):
         tab = self._tab(tabs, "Banners & sound")
-        self._heading(tab, "Style", first=True)
-        self._radio(tab, "popup_position", "top-right", "Banners in the top-right corner (stack, never take focus)")
-        self._radio(tab, "popup_position", "windows", "Standard Windows notifications (bottom right)")
-        self._heading(tab, "Each kind of alert")
+        if not MAC:  # macOS has only the banners
+            self._heading(tab, "Style", first=True)
+            self._radio(tab, "popup_position", "top-right", "Banners in the top-right corner (stack, never take focus)")
+            self._radio(tab, "popup_position", "windows", "Standard Windows notifications (bottom right)")
+        self._heading(tab, "Each kind of alert", first=MAC)
         grid = ttk.Frame(tab)
         grid.pack(anchor="w", fill="x")
         for col, text in enumerate(("", "Stays until\nI act", "or closes\nafter (s)", "Shows\ntext",
@@ -330,17 +336,19 @@ class SettingsWindow:
 def run(cfg: dict) -> int:
     from PIL import ImageTk
 
-    from . import winutil
+    from . import osutil
     from .icons import app_icon
 
-    instance = winutil.acquire_single_instance("Local\\gchat-notifier-settings")
+    name = "Local\\gchat-notifier-settings"
+    instance = osutil.acquire_single_instance(name)
     if instance is None:  # already open: bring it forward
-        winutil.focus_window(TITLE)
+        osutil.focus_existing(name, TITLE)
         return 0
     root = tk.Tk()
     bell = ImageTk.PhotoImage(app_icon(64), master=root)
     root.iconphoto(True, bell)  # the bell in the title bar and taskbar
     SettingsWindow(root, cfg)
+    osutil.bring_to_front()  # macOS: the menu bar app has no Dock icon until a window opens
     root.lift()
     root.focus_force()
     root.mainloop()

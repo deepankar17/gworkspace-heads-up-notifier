@@ -277,6 +277,51 @@ Open **Settings…** from the tray icon. Changes apply within a few seconds.
   account can read it. Message text is never written to the log.
 - **Revoke any time** at <https://myaccount.google.com/permissions>.
 
+## macOS
+
+The Mac version does the same: banners in the top-right corner that stack, wait for you and
+open the exact message, Snooze, and read-only access through your own Google project. It is
+new, so tell us what does not work. It needs macOS 11 or later.
+
+1. Download the disk image for your Mac:
+   [**Apple silicon** (M1 and later)](https://github.com/deepankar17/gworkspace-heads-up-notifier/releases/latest/download/GWorkspaceHeadsUpNotifier-macos-arm64.dmg) or
+   [**Intel**](https://github.com/deepankar17/gworkspace-heads-up-notifier/releases/latest/download/GWorkspaceHeadsUpNotifier-macos-x86_64.dmg)
+   (Apple menu → About This Mac shows which: "Chip Apple M…" or "Processor Intel…").
+2. Open it and drag **GWorkspace Heads-Up Notifier** onto **Applications**.
+3. Open the app from Applications. macOS blocks it the first time, because the app is not
+   signed with an Apple developer ID (that needs a paid Apple account):
+   - **macOS 15 (Sequoia) and later:** click **Done**, then open **System Settings → Privacy &
+     Security**, scroll down to *"GWorkspace Heads-Up Notifier" was blocked* and click
+     **Open Anyway**, then **Open Anyway** again and enter your Mac password.
+   - **macOS 14 and earlier:** Control-click the app in Applications, choose **Open**, then
+     **Open** again.
+
+   Or, in Terminal: `xattr -dr com.apple.quarantine "/Applications/GWorkspace Heads-Up Notifier.app"`.
+   macOS asks only once.
+4. A bell appears in the **menu bar** (there is no Dock icon). Settings opens by itself: do
+   [2. Connect Google](#2-connect-google-once-about-10-minutes) and [3. Sign in](#3-sign-in)
+   as on Windows.
+
+**What is different on a Mac**
+
+- **Menu bar instead of the tray:** click the bell for the menu (the same items).
+- **Banners only:** there is no "standard notifications" style, so macOS Notification Centre
+  keeps no list of past alerts.
+- **Starts when you log in.** The first start adds it to your login items; turn that off in
+  **System Settings → General → Login Items**.
+- **Sign-in in your Keychain:** the token is kept in your login Keychain (item
+  `gchat-notifier`), your settings in `~/Library/Application Support/gchat-notifier`.
+- **Focus / Do Not Disturb does not hold banners back:** macOS does not tell apps about it.
+  Full-screen apps and slide shows do, as presenting does on Windows.
+- **"Chat window is open" check:** works for the Chrome **Google Chat** app. Seeing that Gmail
+  is in front needs the window's title, which macOS only shares with apps that have Screen
+  Recording permission; the app does not ask for it, so email banners also show while Gmail
+  is open.
+
+**Uninstall:** run this in Terminal (it stops the app, removes the login item and asks whether
+to delete your settings and Keychain sign-in), then drag the app from Applications to the Trash:
+`"/Applications/GWorkspace Heads-Up Notifier.app/Contents/MacOS/GWorkspaceHeadsUpNotifier" --uninstall`
+
 ## Questions
 
 **Does it work with a personal @gmail.com account?**
@@ -288,7 +333,7 @@ Clicking a Chat banner opens your Chrome **Google Chat** app (installed from cha
 when you have one, otherwise your default browser.
 
 **Is there a Mac version?**
-Not yet. It is Windows only for now.
+Yes, new and less tried than the Windows one: see [macOS](#macos).
 
 **Where are my settings?**
 `%LOCALAPPDATA%\gchat-notifier` (`config.json`, the log, the encrypted sign-in). Open it from

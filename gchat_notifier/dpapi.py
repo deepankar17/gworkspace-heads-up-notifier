@@ -60,3 +60,7 @@ def unprotect(data: bytes) -> bytes:
                                        None, None, _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out)):
         raise ctypes.WinError(ctypes.get_last_error())
     return _take(out)
+
+
+def forget() -> None:
+    """Nothing is kept outside token.bin (the Keychain counterpart removes its item)."""

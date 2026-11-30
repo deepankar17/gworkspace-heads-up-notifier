@@ -14,7 +14,7 @@ import pystray
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import AuthorizedSession
 
-from . import auth, config, icons, launcher, winutil
+from . import auth, config, icons, launcher, osutil
 from .calendar_watch import CALENDAR_SCOPE, CalendarClient, CalendarWatcher
 from .chat_client import OFFLINE, ApiError, ChatClient
 from .config import APP_DIR, AUMID, CLIENT_SECRET_FILE, CONFIG_FILE, DISPLAY_NAME, TOKEN_FILE
@@ -87,16 +87,20 @@ class App:
         self._held: list[tuple[float, float, Alert]] = []  # Chat alerts held back: (check at, held since, alert)
         self._files = self._settings_files()  # what Settings may change, seen at start
         self._settings_offered = False  # opened Settings once on a first run (no client file)
-        try:
-            from .toast import Toaster
-            self.toaster = Toaster(AUMID)
-        except Exception as exc:
-            log.error("toasts unavailable: %s", exc)
-            self.toaster = None
+        self.toaster = None  # Windows notification centre; macOS has only the banners
+        if not osutil.MAC:
+            try:
+                from .toast import Toaster
+                self.toaster = Toaster(AUMID)
+            except Exception as exc:
+                log.error("toasts unavailable: %s", exc)
         self.popups = None
         if cfg["popup_position"] == "top-right":
             try:
-                from .popup import PopupManager
+                if osutil.MAC:
+                    from .popup_mac import MacPopupManager as PopupManager
+                else:
+                    from .popup import PopupManager
                 self.popups = PopupManager(
                     on_click=lambda url: launcher.open_url(self.cfg, url),
                     sound=bool(cfg["sound"]),
@@ -152,7 +156,7 @@ class App:
             item("Clear banners", lambda: self.popups.clear_all(), visible=lambda _: bool(self.popups)),
             pystray.Menu.SEPARATOR,
             item("Sign out", self._sign_out, visible=lambda _: self.state != "signin"),
-            item("Open settings folder", lambda: os.startfile(APP_DIR)),
+            item("Open settings folder", lambda: osutil.open_folder(APP_DIR)),
             item("Quit", self._quit),
         )
 
@@ -180,7 +184,7 @@ class App:
     def _quit(self):
         self.stop.set()
         self.wake.set()
-        self.icon.stop()
+        osutil.run_on_ui(self.icon.stop)
 
     def _sign_out(self):
         threading.Thread(target=auth.sign_out, name="sign-out", daemon=True).start()  # revoke off the tray thread
@@ -194,7 +198,7 @@ class App:
         if self.popups:
             self.popups.clear_all()  # banners belong to the account that just signed out
         self._signin_notified = True  # the user did this on purpose; no "sign in needed" alert
-        self._set("signin", "Signed out – right-click → Sign in")
+        self._set("signin", f"Signed out – {osutil.TRAY_CLICK} → Sign in")
         self.wake.set()
 
     def _set(self, state: str, status: str) -> None:
@@ -211,7 +215,8 @@ class App:
             key = (shown, self.unread)
             if key != self._last_icon_key:
                 self._last_icon_key = key
-                self.icon.icon = icons.render(self._base, self.unread, shown)
+                image = icons.render(self._base, self.unread, shown)
+                osutil.run_on_ui(lambda: setattr(self.icon, "icon", image))
             tip = f"{DISPLAY_NAME} – {self.unread} unread" if shown in ("ok", "paused") else DISPLAY_NAME
             if shown == "paused" and self._paused():
                 tip += " (alerts paused)"
@@ -219,8 +224,7 @@ class App:
                 tip = f"{DISPLAY_NAME}: {self.status}"
             if (tip, self.status) != self._last_tip:  # status text lives in the menu
                 self._last_tip = (tip, self.status)
-                self.icon.title = tip[:127]
-                self.icon.update_menu()
+                osutil.run_on_ui(lambda: (setattr(self.icon, "title", tip[:127]), self.icon.update_menu()))
 
     # ---------------------------------------------------------------- sign-in
 
@@ -253,7 +257,7 @@ class App:
 
     def _open_settings(self) -> None:
         try:
-            settings = winutil.spawn_self("--settings", cwd=str(APP_DIR))
+            settings = osutil.spawn_self("--settings", cwd=str(APP_DIR))
         except OSError as exc:
             log.error("settings window could not start: %s", exc)
             return
@@ -313,7 +317,7 @@ class App:
     def _restart(self) -> None:
         log.info("restarting to apply settings")
         try:
-            winutil.spawn_self("--wait-for", str(os.getpid()), cwd=str(APP_DIR))
+            osutil.spawn_self("--wait-for", str(os.getpid()), cwd=str(APP_DIR))
         except OSError as exc:
             log.error("restart failed: %s", exc)
             return
@@ -330,9 +334,9 @@ class App:
     def _need_sign_in(self, reason: str, menu_item: str = "Sign in…") -> None:
         self._park()
         self._set("signin", reason)
-        if not self._signin_notified and self.toaster:
+        if not self._signin_notified and (self.toaster or self.popups):
             self._signin_notified = True
-            self._toast(DISPLAY_NAME, f"{reason}. Right-click the tray icon and choose {menu_item}",
+            self._toast(DISPLAY_NAME, f"{reason}. {osutil.TRAY_HINT} and choose {menu_item}",
                         launcher.CHAT_HOME, "system", "signin")
 
     # ---------------------------------------------------------------- worker
@@ -495,7 +499,7 @@ class App:
         """Hold Chat alerts back while the Chat window is in front (see HOLD_SECONDS)."""
         chat = [a for a in alerts if a.source == "chat"]
         if not chat or not self.cfg["skip_when_chat_focused"] \
-                or not winutil.foreground_matches(self.cfg["chat_window_title_regex"]):
+                or not osutil.foreground_matches(self.cfg["chat_window_title_regex"]):
             return alerts
         now = time.time()
         self._held += [(now + HOLD_SECONDS, now, a) for a in chat]
@@ -582,7 +586,7 @@ class App:
             return
         # No email banner while this account's Gmail is in front (its title names the account).
         if self.cfg["skip_when_chat_focused"] and any(a.source == "mail" for a in alerts) \
-                and winutil.foreground_matches(self._gmail_regex):
+                and osutil.foreground_matches(self._gmail_regex):
             alerts = [a for a in alerts if a.source != "mail"]
             if not alerts:
                 return

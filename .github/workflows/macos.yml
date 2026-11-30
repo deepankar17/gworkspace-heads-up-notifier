@@ -1,0 +1,82 @@
+# Build and test the macOS app. Runs on version tags and on demand (Actions → macOS build → Run).
+# On a tag that already has a GitHub release, the .dmg and .zip are added to it; otherwise they
+# are only kept as this run's artifacts. Nothing here creates or publishes a release.
+name: macOS build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest  # Apple silicon
+            arch: arm64
+          - runner: macos-15-intel  # Intel Macs
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write  # only used to add the files to an existing release on a tag
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -e . pyinstaller
+
+      - name: Unit tests
+        run: .venv/bin/python -m unittest discover -s tests -v
+
+      - name: Banners and Keychain on a real Mac
+        env:
+          GCHAT_UI_TESTS: "1"
+          GCN_KEYCHAIN_TEST: "1"
+        run: .venv/bin/python -m unittest tests.test_popup_mac tests.test_macos tests.test_settings -v
+
+      - name: Build the app
+        run: bash packaging/build_mac.sh
+
+      - name: Smoke test the built app (sample banners, screenshot)
+        run: |
+          exe=$(ls -d dist/*.app)/Contents/MacOS/GWorkspaceHeadsUpNotifier
+          "$exe" --demo > demo.txt 2>&1 &
+          sleep 6
+          perl -e 'alarm 15; exec @ARGV' screencapture -x banners-${{ matrix.arch }}.png || echo "no screenshot (screen recording not allowed here)"
+          wait $!
+          cat demo.txt
+          grep -q "'shown': True" demo.txt
+          grep -q "'visible': 4" demo.txt
+          grep -q "'app_active': False" demo.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            banners-*.png
+            demo.txt
+          if-no-files-found: warn
+
+      - name: Add to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
+          else
+            echo "No release for $TAG yet: the files are in this run's artifacts."
+          fi

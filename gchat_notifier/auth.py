@@ -10,12 +10,16 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import webbrowser
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
-from . import dpapi
+if sys.platform == "darwin":
+    from . import keychain as vault  # the login Keychain; token.bin only marks "signed in"
+else:
+    from . import dpapi as vault  # token.bin holds the token, encrypted for this Windows user
 from .config import CLIENT_SECRET_FILE, DISPLAY_NAME, TOKEN_FILE, write_atomic
 from .launcher import chrome_target
 
@@ -43,14 +47,14 @@ os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 class SignInError(Exception):
     def __init__(self, message: str, reason: str = "failed"):
         super().__init__(message)
-        self.reason = reason  # "no_client_file" | "not_completed" | "not_granted"
+        self.reason = reason  # "no_client_file" | "not_completed" | "not_granted" | "not_saved"
 
 
 def load_credentials() -> Credentials | None:
     if not TOKEN_FILE.exists():
         return None
     try:
-        info = json.loads(dpapi.unprotect(TOKEN_FILE.read_bytes()).decode("utf-8"))
+        info = json.loads(vault.unprotect(TOKEN_FILE.read_bytes()).decode("utf-8"))
         creds = Credentials.from_authorized_user_info(info)
     except Exception as exc:  # corrupt file, other Windows user, old format
         log.warning("stored token unusable, sign-in needed: %s", exc.__class__.__name__)
@@ -62,7 +66,7 @@ def load_credentials() -> Credentials | None:
 
 
 def save_credentials(creds: Credentials) -> None:
-    write_atomic(TOKEN_FILE, dpapi.protect(creds.to_json().encode("utf-8")))
+    write_atomic(TOKEN_FILE, vault.protect(creds.to_json().encode("utf-8")))
 
 
 REVOKE = "https://oauth2.googleapis.com/revoke"
@@ -72,6 +76,10 @@ def sign_out(revoke: bool = True) -> None:
     """Forget the token here and, best effort, tell Google to revoke it too."""
     creds = load_credentials() if revoke else None
     TOKEN_FILE.unlink(missing_ok=True)
+    try:
+        vault.forget()
+    except OSError as exc:
+        log.warning("stored token not removed: %s", exc)
     token = creds and (creds.refresh_token or creds.token)
     if token:
         import requests
@@ -116,6 +124,9 @@ def sign_in(cfg: dict) -> Credentials:
         raise SignInError(f"sign-in not completed ({exc.__class__.__name__})", "not_completed") from exc
     if not REQUIRED_SCOPES <= set(creds.scopes or []):
         raise SignInError("Chat access was not granted on the consent screen", "not_granted")
-    save_credentials(creds)
+    try:
+        save_credentials(creds)
+    except OSError as exc:  # e.g. the Keychain refused it
+        raise SignInError(f"sign-in could not be saved: {exc}", "not_saved") from exc
     log.info("signed in; scopes granted: %d of %d", len(set(creds.scopes or []) & set(SCOPES)), len(SCOPES))
     return creds

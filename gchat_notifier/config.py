@@ -6,7 +6,10 @@ import copy
 import json
 import logging
 import os
+import sys
 from pathlib import Path
+
+MAC = sys.platform == "darwin"
 
 APP_NAME = "gchat-notifier"  # data folder name
 DISPLAY_NAME = "GWorkspace Heads-Up Notifier"  # what people see: tray, alerts, Start menu, Installed apps
@@ -18,10 +21,15 @@ EXE_NAME = f"{FILE_NAME}.exe"
 AUMID = "GWorkspace.HeadsUpNotifier"  # registered under HKCU\Software\Classes\AppUserModelId by --setup
 PROTOCOL = "gchat-notifier"  # toast clicks come back as gchat-notifier:open?u=...
 
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
+if MAC:
+    APP_DIR = Path.home() / "Library" / "Application Support" / APP_NAME
+else:
+    APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
 CONFIG_FILE = APP_DIR / "config.json"
 CLIENT_SECRET_FILE = APP_DIR / "client_secret.json"
-TOKEN_FILE = APP_DIR / "token.bin"  # DPAPI-encrypted, readable only by this Windows user
+# Windows: the token, DPAPI-encrypted (readable only by this Windows user). macOS: the token is in
+# the login Keychain and this file only marks that you are signed in (see keychain.py).
+TOKEN_FILE = APP_DIR / "token.bin"
 ICON_FILE = APP_DIR / "icon.png"  # the app's bell: alert sender icon
 APP_ICO_FILE = APP_DIR / "app.ico"  # the bell for shortcuts
 CHAT_ICON_FILE = APP_DIR / "chat.png"  # optional: your own icon for Chat banners (else Chrome's Chat app icon)
@@ -81,7 +89,8 @@ DEFAULTS: dict = {
     "chat_window_title_regex": r"(^|\s)Google Chat($|\s)|^(\(\d+\)\s*)?Chat(\s[-\u2013|].*)?$",
     # Filled in by --setup from the Chrome "Google Chat" app shortcut.
     "chat_pwa": {
-        "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "chrome": ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" if MAC
+                   else r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
         "profile": "Default",
         "app_id": "",
     },
@@ -138,7 +147,10 @@ def _migrate(user: dict) -> dict:
 
 def load() -> dict:
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    return _validate(_merge(DEFAULTS, _migrate(read_user())))
+    cfg = _validate(_merge(DEFAULTS, _migrate(read_user())))
+    if MAC:  # no notification-centre style on macOS: always the banners
+        cfg["popup_position"] = "top-right"
+    return cfg
 
 
 _CHOICES = {"alert_on": ("mentions", "all"), "popup_position": ("top-right", "windows")}

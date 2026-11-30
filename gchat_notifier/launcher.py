@@ -9,15 +9,13 @@ profile, and passes the URL to Chrome as a single argument, never via a shell.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from . import osutil
 from .config import PROTOCOL
-
-from . import winutil
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +23,6 @@ CHAT_HOME = "https://chat.google.com/"
 CALENDAR_HOME = "https://calendar.google.com/"
 APP_ID_RE = re.compile(r"^[a-p]{32}$")  # Chrome extension/app id alphabet
 PROFILE_RE = re.compile(r"^[\w .-]{1,64}$")
-_DETACHED = winutil.DETACHED
 
 
 def _host_ok(url: str | None, host: str) -> bool:
@@ -52,7 +49,7 @@ def profile_url_ok(url: str | None) -> bool:
 
 
 def chrome_target(cfg: dict) -> tuple[str, str, str] | None:
-    """(chrome.exe, profile, app_id) of the Chat app's Chrome, validated once for every caller.
+    """(Chrome's program, profile, app_id) of the Chat app's Chrome, validated once for every caller.
     app_id is "" when missing or malformed; None when Chrome or the profile is unusable."""
     pwa = cfg.get("chat_pwa") or {}
     chrome = pwa.get("chrome") or ""
@@ -102,8 +99,8 @@ def open_url(cfg: dict, url: str | None = None) -> None:
     args = _chrome_args(cfg, url)
     if args:
         try:
-            subprocess.Popen(args, close_fds=True, creationflags=_DETACHED)
+            subprocess.Popen(args, close_fds=True, **osutil.POPEN_DETACHED)
             return
         except OSError as exc:
             log.warning("could not start Chrome: %s", exc)
-    os.startfile(url or CHAT_HOME)  # default browser as a fallback
+    osutil.open_in_browser(url or CHAT_HOME)  # default browser as a fallback

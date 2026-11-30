@@ -174,3 +174,36 @@ def quiet_now() -> bool:
     except OSError:
         return False
     return state.value in _QUIET_STATES
+
+
+# ------------------------------------------------------------------ shared with macutil (see osutil)
+
+TRAY_HINT = "Right-click the tray icon"  # "…and choose Sign in…"
+TRAY_CLICK = "right-click"  # status line: "Signed out – right-click → Sign in"
+POPEN_DETACHED = {"creationflags": DETACHED}  # keyword arguments for Popen
+
+
+def focus_existing(name: str, title: str) -> None:
+    """Bring the already open copy (its mutex `name`, window `title`) to the front."""
+    focus_window(title)
+
+
+def open_folder(path) -> None:
+    os.startfile(path)
+
+
+def open_in_browser(url: str) -> None:
+    os.startfile(url)
+
+
+def run_on_ui(fn) -> None:
+    """pystray on Windows may be updated from any thread."""
+    fn()
+
+
+def prepare_tray(on_url) -> None:
+    """Nothing to do: links come in as `--open URI` (see install.registry_entries)."""
+
+
+def bring_to_front() -> None:
+    """Nothing to do: settings.run lifts its own window."""

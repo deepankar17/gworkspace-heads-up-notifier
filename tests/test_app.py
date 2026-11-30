@@ -47,7 +47,7 @@ class FakeWatcher:
 class AppTests(unittest.TestCase):
     def setUp(self):
         patches = [
-            mock.patch.object(app_mod.winutil, "foreground_matches", return_value=False),
+            mock.patch.object(app_mod.osutil, "foreground_matches", return_value=False),
             mock.patch.object(app_mod.auth, "sign_out"),
         ]
         for p in patches:
@@ -237,12 +237,12 @@ class AppTests(unittest.TestCase):
         self.app.mail.poll.return_value = PollResult(alerts=[mail_alert()])
         self.app._gmail_regex = "GMAIL-RX"
         chat_rx = self.app.cfg["chat_window_title_regex"]
-        with mock.patch.object(app_mod.winutil, "foreground_matches", side_effect=lambda rx: rx == chat_rx):
+        with mock.patch.object(app_mod.osutil, "foreground_matches", side_effect=lambda rx: rx == chat_rx):
             self.run_poll(FakeWatcher(PollResult(alerts=[alert(1)])))  # Chat window active
         self.assertEqual([c.args[0] for c in self.app.toaster.show.call_args_list], ["Priya"])
         self.app.toaster.reset_mock()
         self.app.mail.poll.return_value = PollResult(alerts=[mail_alert("m2")])
-        with mock.patch.object(app_mod.winutil, "foreground_matches", side_effect=lambda rx: rx == "GMAIL-RX"):
+        with mock.patch.object(app_mod.osutil, "foreground_matches", side_effect=lambda rx: rx == "GMAIL-RX"):
             self.run_poll(FakeWatcher(PollResult(alerts=[alert(2)])))  # Gmail window active
         self.assertEqual([c.args[0] for c in self.app.toaster.show.call_args_list], ["T2"])
 
@@ -267,7 +267,7 @@ class AppTests(unittest.TestCase):
         self.run_poll(FakeWatcher(PollResult(alerts=[alert(1)])))
         self.app.toaster.show.assert_not_called()
         self.app._resume()
-        with mock.patch.object(app_mod.winutil, "foreground_matches", return_value=True):
+        with mock.patch.object(app_mod.osutil, "foreground_matches", return_value=True):
             self.run_poll(FakeWatcher(PollResult(alerts=[alert(2)])))
         self.app.toaster.show.assert_not_called()
 
@@ -280,7 +280,7 @@ class AppTests(unittest.TestCase):
 
     def in_front(self, regex_key="chat_window_title_regex"):
         rx = lambda: self.app.cfg[regex_key] if regex_key in self.app.cfg else self.app._gmail_regex
-        return mock.patch.object(app_mod.winutil, "foreground_matches", side_effect=lambda r: r == rx())
+        return mock.patch.object(app_mod.osutil, "foreground_matches", side_effect=lambda r: r == rx())
 
     def at(self, t):
         return mock.patch.object(app_mod.time, "time", return_value=t)
