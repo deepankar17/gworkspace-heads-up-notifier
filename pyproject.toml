@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gworkspace-heads-up-notifier"
+dynamic = ["version"]  # gchat_notifier.__version__, the one place it is set
+description = "Windows banners for the Google Chat messages, emails and meetings that need you"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "google-auth>=2.30",
+    "google-auth-oauthlib>=1.2",
+    "requests>=2.31",
+    "pystray>=0.19.5",
+    "pillow>=10",
+    "winrt-runtime>=2.0",
+    "winrt-Windows.UI.Notifications>=2.0",
+    "winrt-Windows.Data.Xml.Dom>=2.0",
+]
+
+[tool.setuptools]
+packages = ["gchat_notifier"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gchat_notifier.__version__" }

@@ -1,0 +1,117 @@
+"""Entry point.
+
+pythonw -m gchat_notifier                 run in the tray
+pythonw -m gchat_notifier --open URI      handle a click on an alert (registered protocol)
+python  -m gchat_notifier --signin        sign in from a terminal
+python  -m gchat_notifier --demo          show sample alerts
+pythonw -m gchat_notifier --settings      settings window (Google client, sign-in, alerts)
+python  -m gchat_notifier --link-client F link a downloaded OAuth client file (checked, then copied)
+python  -m gchat_notifier --setup         register for this user (shortcuts, alert name, link handler)
+python  -m gchat_notifier --uninstall     undo --setup (--quiet: no questions, --purge: settings too)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+
+from . import config, launcher, winutil
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="gchat_notifier")
+    parser.add_argument("--open", metavar="URI")
+    parser.add_argument("--signin", action="store_true")
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--settings", action="store_true")
+    parser.add_argument("--link-client", metavar="FILE", help="link a Desktop-app OAuth client JSON file")
+    parser.add_argument("--setup", action="store_true")
+    parser.add_argument("--no-startup", action="store_true", help="with --setup: no Startup shortcut")
+    parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions")
+    parser.add_argument("--purge", action="store_true", help="with --uninstall: also settings and sign-in")
+    parser.add_argument("--wait-for", type=int, metavar="PID", help=argparse.SUPPRESS)  # restart
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args(argv)
+
+    if sys.stdout is None:  # no console (pythonw, the packaged app): print() would fail
+        # UTF-8: with Windows' default code page a non-ASCII character would crash the print
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    tray = not (args.open is not None or args.signin or args.demo or args.settings
+                or args.setup or args.uninstall or args.link_client is not None)
+    config.setup_logging(args.verbose, config.LOG_FILE if tray else config.CLI_LOG_FILE)
+    cfg = config.load()  # after logging, so a bad config.json is reported in the log
+    log = logging.getLogger("gchat_notifier")
+    winutil.set_dpi_aware()
+
+    if args.open is not None:
+        launcher.open_url(cfg, launcher.parse_launch_uri(args.open))
+        return 0
+
+    if args.link_client is not None:  # "" too: it fails below instead of starting the tray. The scripted twin of Settings → Choose client file…
+        from .client_file import link_client_file
+        try:
+            link_client_file(args.link_client)
+        except (OSError, ValueError) as exc:  # logged too: the packaged exe has no console
+            log.warning("client file not linked: %s", exc)
+            print(f"Not linked: {exc}", file=sys.stderr)
+            return 1
+        print("Client file linked. Next: sign in (Settings -> Sign in with Google, or --signin).")
+        return 0
+
+    if args.settings:
+        from .settings import run
+        return run(cfg)
+
+    if args.setup:
+        from . import install
+        for line in install.setup(startup=not args.no_startup):
+            print(line)
+        return 0
+
+    if args.uninstall:
+        from . import install
+        return install.run_uninstall(quiet=args.quiet or args.purge, purge=args.purge)
+
+    if args.demo and cfg["popup_position"] == "top-right":
+        from .popup import demo
+        print(demo())
+        return 0
+
+    if args.demo:
+        from .toast import Toaster
+        Toaster(config.AUMID).show(
+            "Demo sender in Demo space",
+            f"This is a test alert from {config.DISPLAY_NAME}. Click it to open Google Chat.",
+            launcher.build_launch_uri(launcher.CHAT_HOME), group="demo", tag="demo",
+            sound=bool(cfg["sound"]),
+        )
+        return 0
+
+    if args.signin:
+        from . import auth
+        try:
+            auth.sign_in(cfg)
+        except auth.SignInError as exc:
+            print(f"Sign-in failed: {exc}", file=sys.stderr)
+            return 1
+        print("Signed in.")
+        return 0
+
+    if args.wait_for:  # restarting to apply settings: let the old copy finish first
+        winutil.wait_for_exit(args.wait_for)
+    instance = winutil.acquire_single_instance()  # held until the process exits
+    if instance is None:
+        log.info("already running")
+        return 0
+    from .app import App
+    log.info("starting")
+    App(cfg).run()
+    log.info("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
