@@ -1,4 +1,5 @@
-# Build and test the macOS app. Runs on version tags and on demand (Actions → macOS build → Run).
+# Build and test the macOS app. Runs on version tags, on pushes to work branches that touch the
+# app, and on demand (Actions → macOS build → Run, once this file is on main).
 # On a tag that already has a GitHub release, the .dmg and .zip are added to it; otherwise they
 # are only kept as this run's artifacts. Nothing here creates or publishes a release.
 name: macOS build
@@ -6,6 +7,15 @@ name: macOS build
 on:
   push:
     tags: ["v*"]
+    # Work branches too (manual runs need the workflow on main first); paths do not apply to tags.
+    branches-ignore: [main]
+    paths:
+      - "gchat_notifier/**"
+      - "tests/**"
+      - "packaging/build_mac.sh"
+      - "packaging/app_main.py"
+      - "pyproject.toml"
+      - ".github/workflows/macos.yml"
   workflow_dispatch:
 
 jobs:
