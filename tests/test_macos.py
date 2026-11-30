@@ -268,6 +268,15 @@ class LiveMacTests(unittest.TestCase):
                 holder.wait()
             self.assertIsNone(macutil.lock_holder("Local\\test-holder"))  # its lock went with it
 
+    def test_the_menu_bar_is_seen_on_a_normal_desktop(self):
+        # quiet_now() tells a zoomed window from full screen below a notch by the menu bar
+        # (a window at kCGMainMenuWindowLevel at the top of the display): it must be there.
+        import Quartz
+        frame = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+        bars = [w for w in macutil._on_screen_windows() if w.get("kCGWindowLayer") == macutil.MENU_BAR_LAYER
+                and abs(macutil._bounds(w)[1] - frame.origin.y) <= 1]
+        self.assertTrue(bars, "no menu bar window found; full-screen detection would misjudge zoomed windows")
+
     def test_screen_and_front_app_queries_answer(self):
         left, top, right, bottom = macutil.work_area()
         self.assertGreater(right - left, 300)
