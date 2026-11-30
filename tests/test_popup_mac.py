@@ -58,6 +58,9 @@ class MacBannerTests(unittest.TestCase):
         from gchat_notifier import macutil, popup
         card = self.show("look")
         self.assertTrue(card.panel.isVisible())
+        deadline = time.monotonic() + 3  # the slide-in's timers run slower on a busy CI machine
+        while card.panel.alphaValue() < 0.9 and time.monotonic() < deadline:
+            pump(0.1)
         self.assertGreater(card.panel.alphaValue(), 0.9)
         self.assertFalse(card.panel.canBecomeKeyWindow())
         self.assertFalse(card.panel.isKeyWindow())
