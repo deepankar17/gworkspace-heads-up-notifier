@@ -85,6 +85,53 @@ entry and asks whether to start when you sign in.
 > Windows may say **"Windows protected your PC"** because the app is new and not code-signed.
 > Click **More info → Run anyway**.
 
+<details>
+<summary><b>Installer blocked? Other ways to install</b></summary>
+
+**The browser warns about the download.** In Chrome open the downloads list (Ctrl+J) and choose
+**Keep** (Edge: **⋯ → Keep → Show more → Keep anyway**).
+
+**"This app has been blocked" or the antivirus removes it.** Some company PCs only allow
+signed installers. Try these, in order:
+
+**A. Portable ZIP (no installer).** Download
+[GWorkspaceHeadsUpNotifier-portable.zip](https://github.com/deepankar17/gworkspace-heads-up-notifier/releases/latest/download/GWorkspaceHeadsUpNotifier-portable.zip)
+to your Downloads folder, then paste this into **PowerShell** (Start menu → type `PowerShell`):
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\GWorkspaceHeadsUpNotifier"
+Expand-Archive "$env:USERPROFILE\Downloads\GWorkspaceHeadsUpNotifier-portable.zip" $dir -Force
+Get-ChildItem $dir -Recurse -File | Unblock-File
+Start-Process -Wait "$dir\GWorkspaceHeadsUpNotifier.exe" -ArgumentList '--setup'
+Start-Process "$dir\GWorkspaceHeadsUpNotifier.exe"
+```
+
+It unpacks the app, clears the "downloaded from the internet" mark, registers it (Start menu,
+start at sign-in, Installed apps) and starts it. Add `'--no-startup'` after `'--setup'` if it
+should not start at sign-in.
+
+**B. Install with Python (no .exe from this project at all).** This runs on Python's own signed
+program, which company policies usually allow.
+
+1. Install **Python 3.12** for your account only: Microsoft Store → *Python 3.12*, or
+   `winget install Python.Python.3.12 --scope user`.
+2. Download the [source ZIP](https://github.com/deepankar17/gworkspace-heads-up-notifier/archive/refs/heads/main.zip)
+   and unzip it, for example to `Documents\gworkspace-heads-up-notifier`.
+3. In PowerShell, from that folder:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+   ```
+
+   It creates a private Python environment in the folder, installs the app's packages and
+   registers the app for your account. Keep the folder: the app runs from it. Uninstall with
+   `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1`.
+
+If none of these is allowed on your PC, ask your IT team: the source is open for them to check,
+and they can install the setup program for you with `GWorkspaceHeadsUpNotifierSetup.exe /quiet`.
+
+</details>
+
 ### 2. Connect Google (once, about 10 minutes)
 
 Google only lets an app read your Chat through a small "project" in your own Google Cloud
