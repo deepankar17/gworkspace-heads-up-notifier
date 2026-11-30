@@ -107,8 +107,8 @@ def lock_holder(name: str) -> int | None:
 
     try:
         with open(lock_path(name), "r+", encoding="utf-8") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:  # shared: a copy taking the lock right now still gets it once this file closes
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except OSError:  # held: the file holds its pid
                 pid = int(handle.read().strip() or 0)
                 return pid if pid and pid != os.getpid() else None
@@ -199,16 +199,36 @@ def front_title(windows: list, pid: int, app_name: str) -> str:
     return app_name
 
 
+MENU_BAR_LAYER = 24  # kCGMainMenuWindowLevel
+NOTCH_MAX = 50  # points a full-screen app may leave free at the top of a display with a camera notch
+
+
+def _bounds(window: dict) -> tuple[float, float, float, float]:
+    b = window.get("kCGWindowBounds") or {}
+    return b.get("X", 0), b.get("Y", 0), b.get("Width", 0), b.get("Height", 0)
+
+
 def covers_a_display(windows: list, pid: int, displays: list[tuple[float, float, float, float]]) -> bool:
-    """True if one of app pid's on-screen windows fills a whole display (x, y, width, height):
-    a full-screen app or a slide show. A merely zoomed window leaves the menu bar out."""
+    """True if one of app pid's on-screen windows fills a display (x, y, width, height): a
+    full-screen app or a slide show. On a display with a camera notch a full-screen app stays
+    below the notch, so a window that spans the whole width down to the bottom also counts
+    while that display shows no menu bar; a zoomed window has the menu bar above it."""
+    def near(a, b):
+        return abs(a - b) <= 1
+
+    menu_bars = [_bounds(w) for w in windows if w.get("kCGWindowLayer") == MENU_BAR_LAYER]
     for window in windows:
         if window.get("kCGWindowOwnerPID") != pid:
             continue
-        b = window.get("kCGWindowBounds") or {}
-        box = (b.get("X", 0), b.get("Y", 0), b.get("Width", 0), b.get("Height", 0))
-        if any(all(abs(a - d) <= 1 for a, d in zip(box, display)) for display in displays):
-            return True
+        x, y, w, h = _bounds(window)
+        for dx, dy, dw, dh in displays:
+            if not (near(x, dx) and near(w, dw) and near(y + h, dy + dh)):
+                continue
+            if near(y, dy):
+                return True  # the whole display
+            menu_bar_shown = any(near(mx, dx) and near(my, dy) for mx, my, _, _ in menu_bars)
+            if y - dy <= NOTCH_MAX and not menu_bar_shown:
+                return True  # full screen below a notch
     return False
 
 

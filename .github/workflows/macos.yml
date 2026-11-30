@@ -20,6 +20,7 @@ jobs:
           - runner: macos-15-intel  # Intel Macs
             arch: x86_64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: write  # only used to add the files to an existing release on a tag
     steps:
@@ -41,7 +42,13 @@ jobs:
         env:
           GCHAT_UI_TESTS: "1"
           GCN_KEYCHAIN_TEST: "1"
-        run: .venv/bin/python -m unittest tests.test_popup_mac tests.test_macos tests.test_settings -v
+        run: .venv/bin/python -m unittest tests.test_popup_mac tests.test_macos -v
+
+      - name: Settings window (Tk) on a real Mac
+        env:
+          GCHAT_UI_TESTS: "1"
+        # a process of its own: Tk needs to create the app object that the AppKit tests above make
+        run: .venv/bin/python -m unittest tests.test_settings -v
 
       - name: Build the app
         run: bash packaging/build_mac.sh
@@ -49,7 +56,7 @@ jobs:
       - name: Smoke test the built app (sample banners, screenshot)
         run: |
           exe=$(ls -d dist/*.app)/Contents/MacOS/GWorkspaceHeadsUpNotifier
-          "$exe" --demo > demo.txt 2>&1 &
+          perl -e 'alarm 120; exec @ARGV' "$exe" --demo > demo.txt 2>&1 &
           sleep 6
           perl -e 'alarm 15; exec @ARGV' screencapture -x banners-${{ matrix.arch }}.png || echo "no screenshot (screen recording not allowed here)"
           wait $!

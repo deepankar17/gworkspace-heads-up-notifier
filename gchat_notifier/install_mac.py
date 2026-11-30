@@ -42,6 +42,14 @@ def agent_plist(command: list[str]) -> dict:
             "WorkingDirectory": str(APP_DIR)}
 
 
+def temporary_location(command: list[str]) -> bool:
+    """True while the app runs from where it cannot stay: the opened disk image (/Volumes) or the
+    random read-only copy macOS makes of a downloaded app that was not moved (App Translocation).
+    A login item pointing there would be gone after a restart."""
+    program = command[0] if command else ""
+    return program.startswith("/Volumes/") or "/AppTranslocation/" in program
+
+
 def parse_chat_app(info: dict, chrome: str) -> dict | None:
     """chat_pwa settings from the Info.plist of Chrome's "Google Chat" app, or None.
     Chrome writes the app id and the profile folder into the app it creates for you."""
@@ -86,14 +94,18 @@ def setup(startup: bool = True) -> list[str]:
         user = config.read_user()
         user["chat_pwa"] = pwa
         config.save_user(user)
+    command = macutil.self_command()
+    startup = startup and not temporary_location(command)  # (first_start never gets here then)
     if startup:
-        _write_agent(macutil.self_command())
+        _write_agent(command)
     else:
         AGENT.unlink(missing_ok=True)
     config.write_atomic(SETUP_MARK, b"")
     done = [f"Chrome Google Chat app found (profile {pwa['profile']})" if pwa
             else "Chrome Google Chat app not found: alerts open Chat in your browser",
-            "starts when you log in" if startup else "does not start at login"]
+            "starts when you log in" if startup else
+            ("does not start at login: move the app to Applications and run --setup again"
+             if temporary_location(command) else "does not start at login")]
     log.info("setup: %s", "; ".join(done))
     return done
 
@@ -102,6 +114,9 @@ def first_start() -> bool:
     """On the first start, set up as an installer would (True: config.json may have changed);
     later, follow the app if it was moved. Never fails the start."""
     try:
+        if temporary_location(macutil.self_command()):
+            log.info("running from the disk image or Downloads: set-up waits for a start from Applications")
+            return False
         if not SETUP_MARK.exists():
             setup(startup=True)
             return True
@@ -120,6 +135,7 @@ def uninstall(purge: bool = False) -> None:
     """Undo setup(), stop the running app; with purge also settings, sign-in and the Keychain item."""
     subprocess.run([LAUNCHCTL, "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
     AGENT.unlink(missing_ok=True)
+    SETUP_MARK.unlink(missing_ok=True)  # a later re-install sets up again
     pid = macutil.lock_holder(macutil.TRAY_LOCK)
     if pid:
         try:

@@ -41,10 +41,23 @@ class FrontWindowTests(unittest.TestCase):
     def test_full_screen_is_a_window_filling_a_display(self):
         displays = [(0, 0, 1512, 982), (1512, 0, 1920, 1080)]
         full = [{"kCGWindowOwnerPID": 3, "kCGWindowBounds": {"X": 1512, "Y": 0, "Width": 1920, "Height": 1080}}]
-        zoomed = [{"kCGWindowOwnerPID": 3, "kCGWindowBounds": {"X": 0, "Y": 33, "Width": 1512, "Height": 949}}]
+        zoomed = [{"kCGWindowOwnerPID": 1, "kCGWindowLayer": 24,  # the menu bar above it
+                   "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 33}},
+                  {"kCGWindowOwnerPID": 3, "kCGWindowBounds": {"X": 0, "Y": 33, "Width": 1512, "Height": 949}}]
         self.assertTrue(macutil.covers_a_display(full, 3, displays))
         self.assertFalse(macutil.covers_a_display(zoomed, 3, displays))  # the menu bar still shows
         self.assertFalse(macutil.covers_a_display(full, 4, displays))  # another app's window
+
+    def test_full_screen_below_a_notch(self):
+        display = [(0, 0, 1512, 982)]
+        below_notch = [{"kCGWindowOwnerPID": 3, "kCGWindowLayer": 0,
+                        "kCGWindowBounds": {"X": 0, "Y": 33, "Width": 1512, "Height": 949}}]
+        menu_bar = [{"kCGWindowOwnerPID": 1, "kCGWindowLayer": 24,
+                     "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 33}}]
+        self.assertTrue(macutil.covers_a_display(below_notch, 3, display))  # the menu bar is hidden
+        self.assertFalse(macutil.covers_a_display(menu_bar + below_notch, 3, display))  # zoomed window
+        half = [{"kCGWindowOwnerPID": 3, "kCGWindowBounds": {"X": 0, "Y": 33, "Width": 756, "Height": 949}}]
+        self.assertFalse(macutil.covers_a_display(half, 3, display))  # split view half
 
     def test_work_area_measured_from_the_top(self):
         # 982 pt high screen, menu bar 33 pt, Dock 70 pt at the bottom
@@ -70,6 +83,34 @@ class InstallMacTests(unittest.TestCase):
         self.assertEqual((plist["Label"], plist["RunAtLoad"], plist["LimitLoadToSessionType"]),
                          ("GWorkspace.HeadsUpNotifier", True, "Aqua"))
         self.assertNotIn("KeepAlive", plist)  # Quit means quit
+
+    def test_no_login_item_for_the_disk_image_or_a_translocated_copy(self):
+        for program in ("/Volumes/GWorkspace Heads-Up Notifier/X.app/Contents/MacOS/X",
+                        "/private/var/folders/ab/T/AppTranslocation/1234/d/X.app/Contents/MacOS/X"):
+            with self.subTest(program=program):
+                self.assertTrue(install_mac.temporary_location([program]))
+        self.assertFalse(install_mac.temporary_location(["/Applications/X.app/Contents/MacOS/X"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, mark = Path(tmp) / "agent.plist", Path(tmp) / "mark.done"
+            with mock.patch.object(install_mac, "AGENT", agent), mock.patch.object(install_mac, "SETUP_MARK", mark), \
+                    mock.patch.object(install_mac.macutil, "self_command",
+                                      return_value=["/Volumes/D/X.app/Contents/MacOS/X"]):
+                self.assertFalse(install_mac.first_start())
+            self.assertFalse(agent.exists())
+            self.assertFalse(mark.exists())  # set up on the first start from Applications
+
+    def test_uninstall_lets_a_reinstall_set_up_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, mark = Path(tmp) / "agent.plist", Path(tmp) / "mark.done"
+            agent.write_bytes(b"x")
+            mark.write_bytes(b"")
+            with mock.patch.object(install_mac, "AGENT", agent), mock.patch.object(install_mac, "SETUP_MARK", mark), \
+                    mock.patch.object(install_mac.subprocess, "run"), \
+                    mock.patch.object(install_mac.os, "getuid", create=True, return_value=501), \
+                    mock.patch.object(install_mac.macutil, "lock_holder", return_value=None):
+                install_mac.uninstall(purge=False)
+            self.assertFalse(agent.exists())
+            self.assertFalse(mark.exists())
 
     def test_chat_app_from_chromes_info_plist(self):
         info = {"CrAppModeShortcutID": "mdpkiolbdkhdjpekfbkbmhigcaggjagi",
