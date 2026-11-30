@@ -107,7 +107,7 @@ def lock_holder(name: str) -> int | None:
 
     try:
         with open(lock_path(name), "r+", encoding="utf-8") as handle:
-            try:  # shared: a copy taking the lock right now still gets it once this file closes
+            try:  # shared and held only for this check: probes never block each other
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except OSError:  # held: the file holds its pid
                 pid = int(handle.read().strip() or 0)
