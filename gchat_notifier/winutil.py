@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import re
 import subprocess
 import sys
 from ctypes import wintypes
@@ -148,16 +147,6 @@ def foreground_title() -> str:
     return buf.value
 
 
-def foreground_matches(title_regex: str) -> bool:
-    """True when the active window's title matches (used to spot an open Chat or Gmail window)."""
-    if not title_regex:
-        return False
-    try:
-        return bool(re.search(title_regex, foreground_title()))
-    except re.error:
-        return False
-
-
 def work_area() -> tuple[int, int, int, int]:
     """Primary screen minus the taskbar: (left, top, right, bottom)."""
     rect = wintypes.RECT()
@@ -194,6 +183,26 @@ def open_folder(path) -> None:
 
 def open_in_browser(url: str) -> None:
     os.startfile(url)
+
+
+def dark_mode() -> bool:
+    """Apps use the dark theme (Settings → Personalization → Colors)."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def play_alert_sound() -> None:
+    try:
+        import winsound
+        winsound.PlaySound("Notification.IM",
+                           winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        pass
 
 
 def run_on_ui(fn) -> None:

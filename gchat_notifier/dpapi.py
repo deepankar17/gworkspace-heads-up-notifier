@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
+WHERE = "The token stays on this PC, encrypted for your Windows account."  # shown in Settings
 _ENTROPY = b"gchat-notifier-token-v1"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
 

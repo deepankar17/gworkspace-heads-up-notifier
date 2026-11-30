@@ -12,7 +12,6 @@ declared in the app's Info.plist (packaging/build_mac.sh), so macOS registers it
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import plistlib
@@ -22,15 +21,14 @@ import subprocess
 from pathlib import Path
 
 from . import config, launcher, macutil
-from .config import APP_DIR, AUMID, DISPLAY_NAME
+from .config import APP_DIR, AUMID, DISPLAY_NAME, MAC_CHROME
 
 log = logging.getLogger(__name__)
 
 LABEL = AUMID  # the LaunchAgent's name, "GWorkspace.HeadsUpNotifier"
 AGENT = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-SETUP_MARK = APP_DIR / "mac-setup.json"  # first start done; {"startup": bool}
-CHROME = "Contents/MacOS/Google Chrome"
-CHROME_APPS = (Path("/Applications/Google Chrome.app"), Path.home() / "Applications" / "Google Chrome.app")
+SETUP_MARK = APP_DIR / "mac-setup.done"  # the first start's set-up has run
+CHROMES = (Path(MAC_CHROME), Path.home() / "Applications" / Path(MAC_CHROME).relative_to("/Applications"))
 SHIM_FOLDERS = (Path.home() / "Applications" / "Chrome Apps.localized", Path.home() / "Applications" / "Chrome Apps")
 LAUNCHCTL = "/bin/launchctl"
 
@@ -49,7 +47,7 @@ def parse_chat_app(info: dict, chrome: str) -> dict | None:
     Chrome writes the app id and the profile folder into the app it creates for you."""
     app_id = str(info.get("CrAppModeShortcutID") or "")
     profile = Path(str(info.get("CrAppModeProfileDir") or "Default")).name  # a folder name or path
-    if not launcher.PROFILE_RE.match(profile) or profile.strip(". ") == "":
+    if not launcher.profile_ok(profile):
         return None
     return {"chrome": chrome, "profile": profile, "app_id": app_id if launcher.APP_ID_RE.match(app_id) else ""}
 
@@ -57,10 +55,7 @@ def parse_chat_app(info: dict, chrome: str) -> dict | None:
 # ------------------------------------------------------------------ side effects
 
 def find_chrome() -> str | None:
-    for app in CHROME_APPS:
-        if (app / CHROME).exists():
-            return str(app / CHROME)
-    return None
+    return next((str(chrome) for chrome in CHROMES if chrome.exists()), None)
 
 
 def find_chat_app(chrome: str) -> dict | None:
@@ -95,7 +90,7 @@ def setup(startup: bool = True) -> list[str]:
         _write_agent(macutil.self_command())
     else:
         AGENT.unlink(missing_ok=True)
-    config.write_atomic(SETUP_MARK, json.dumps({"startup": startup}).encode("utf-8"))
+    config.write_atomic(SETUP_MARK, b"")
     done = [f"Chrome Google Chat app found (profile {pwa['profile']})" if pwa
             else "Chrome Google Chat app not found: alerts open Chat in your browser",
             "starts when you log in" if startup else "does not start at login"]
@@ -121,54 +116,33 @@ def first_start() -> bool:
     return False
 
 
-def _running_tray_pid() -> int | None:
-    """The tray app's pid, if one is running (its lock is held)."""
-    import fcntl
-
-    path = macutil.lock_path("Local\\gchat-notifier-tray")
-    try:
-        with open(path, "r+", encoding="utf-8") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:  # held: it runs, and the file holds its pid
-                pid = int(handle.read().strip() or 0)
-                return pid if pid and pid != os.getpid() else None
-            return None  # nobody holds it: an old file
-    except (OSError, ValueError):
-        return None
-
-
 def uninstall(purge: bool = False) -> None:
     """Undo setup(), stop the running app; with purge also settings, sign-in and the Keychain item."""
     subprocess.run([LAUNCHCTL, "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
     AGENT.unlink(missing_ok=True)
-    pid = _running_tray_pid()
+    pid = macutil.lock_holder(macutil.TRAY_LOCK)
     if pid:
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
     if purge:
-        from . import keychain
-        try:
-            keychain.forget()
-        except OSError as exc:
-            log.warning("Keychain item not removed: %s", exc)
+        from . import auth
+        auth.sign_out(revoke=False)  # token.bin and the Keychain item
         shutil.rmtree(APP_DIR, ignore_errors=True)
     log.info("uninstalled%s", " (settings and sign-in removed)" if purge else "")
 
 
 def run_uninstall(quiet: bool = False, purge: bool = False) -> int:
     """quiet: no questions (keeps settings unless purge)."""
-    ask = macutil.message_box
-    if not quiet and ask(f"Remove {DISPLAY_NAME} from this Mac?", DISPLAY_NAME, macutil.MB_QUESTION) != macutil.IDYES:
+    if not quiet and not macutil.ask_yes_no(f"Remove {DISPLAY_NAME} from this Mac?", DISPLAY_NAME):
         return 1
-    purge = purge or (not quiet and ask(
+    purge = purge or (not quiet and macutil.ask_yes_no(
         "Also delete your settings, your Google sign-in in the Keychain and the linked client file?\n\n"
-        "Choose No to keep them for a later re-install.", DISPLAY_NAME, macutil.MB_QUESTION) == macutil.IDYES)
+        "Choose No to keep them for a later re-install.", DISPLAY_NAME))
     uninstall(purge)
     bundle = macutil.install_dir()
     if not quiet:
-        ask(f"{DISPLAY_NAME} no longer starts at login." + (
+        macutil.inform(f"{DISPLAY_NAME} no longer starts at login." + (
             f"\n\nTo finish, drag {bundle.name} from {bundle.parent} to the Trash." if bundle else ""), DISPLAY_NAME)
     return 0

@@ -23,12 +23,11 @@ from __future__ import annotations
 import functools
 import logging
 import queue
-import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
 
-from .osutil import quiet_now, work_area
+from .osutil import MAC, dark_mode, play_alert_sound, quiet_now, work_area
 from .watcher import clip, meeting_lead
 
 log = logging.getLogger(__name__)
@@ -40,9 +39,8 @@ IDLE_TICK_MS, BUSY_TICK_MS = 500, 100
 SNOOZE_CHOICES = (("5 min", 5), ("15 min", 15), ("1 hour", 60))  # (link text, minutes)
 SNOOZE_FONT = ("Segoe UI Semibold", 8)
 
-if sys.platform == "win32":  # the Tk + Win32 window system; macOS: popup_mac.py
+if not MAC:  # the Tk + Win32 window system; macOS: popup_mac.py
     import ctypes
-    import winreg
     from ctypes import wintypes
 
     from .winutil import foreground_window, user32 as _user32, window_thread
@@ -169,15 +167,6 @@ def stack_positions(area: tuple[int, int, int, int], heights: list[int], width: 
     return out
 
 
-def dark_mode() -> bool:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
-    except OSError:
-        return False
-
-
 def banner_label(banner: Banner) -> str:
     """Small header above the title: which app the alert is from."""
     return {"mail": "GMAIL", "calendar": "GOOGLE CALENDAR"}.get(banner.source, "GOOGLE CHAT")
@@ -189,15 +178,6 @@ def _palette(dark: bool) -> dict:
                 "meta": "#98989d", "link": "#64a8ff"}
     return {"bg": "#f6f6f6", "border": "#dcdcdc", "title": "#1c1c1e", "body": "#3a3a3c",
             "meta": "#6e6e73", "link": "#0a64d8"}
-
-
-def _play_sound() -> None:
-    try:
-        import winsound
-        winsound.PlaySound("Notification.IM",
-                           winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-    except Exception:
-        pass
 
 
 # ------------------------------------------------------------------ manager
@@ -244,12 +224,19 @@ class PopupManager:
     def _more_bar(self) -> "_MoreBar":
         return _MoreBar(self)
 
-    def _theme(self) -> dict:
-        """The banner colours, following the light/dark setting."""
-        return _palette(dark_mode())
-
-    def _chime(self) -> None:
-        _play_sound()
+    def guard_focus(self) -> None:
+        """Remember the user's window; if a banner window took focus, hand it straight back."""
+        fg = foreground_window()
+        action = focus_action(fg, window_thread(fg), self._thread_id, self._last_foreign,
+                              bool(fg) and bool(_user32.IsWindowVisible(fg)))
+        if action is None:
+            return
+        kind, hwnd = action
+        if kind == "remember":
+            self._last_foreign = hwnd
+        elif _user32.IsWindow(hwnd):
+            _user32.SetForegroundWindow(hwnd)
+            log.debug("focus returned to the user's window")
 
     # -------------------------------------------------------------- public (any thread)
 
@@ -310,20 +297,6 @@ class PopupManager:
         self.root.after(100, self._drain)
         self.root.mainloop()
 
-    def guard_focus(self) -> None:
-        """Remember the user's window; if a banner window took focus, hand it straight back."""
-        fg = foreground_window()
-        action = focus_action(fg, window_thread(fg), self._thread_id, self._last_foreign,
-                              bool(fg) and bool(_user32.IsWindowVisible(fg)))
-        if action is None:
-            return
-        kind, hwnd = action
-        if kind == "remember":
-            self._last_foreign = hwnd
-        elif _user32.IsWindow(hwnd):
-            _user32.SetForegroundWindow(hwnd)
-            log.debug("focus returned to the user's window")
-
     def _drain(self) -> None:
         self.guard_focus()
         arrivals: list[Banner] = []
@@ -370,7 +343,7 @@ class PopupManager:
 
     def _add(self, arrivals: list[Banner]) -> None:
         """Show a batch (oldest first): windows only for the visible slots, one sound."""
-        self._palette = self._theme()  # follow theme changes
+        self._palette = _palette(dark_mode())  # follow theme changes
         visible = [c.banner for c in self._cards]
         new_on_top, keep, self._waiting = plan_stack(arrivals, visible, self._waiting)
         for card in self._cards[keep:]:  # pushed behind the bar
@@ -379,7 +352,7 @@ class PopupManager:
         self._cards = new_cards + self._cards[:keep]
         self._layout(new=set(new_cards))
         if self._sound:
-            self._chime()
+            play_alert_sound()
 
     def _clear(self, match) -> None:
         """Close matching banners everywhere: on screen, waiting, snoozed and held back."""
@@ -636,6 +609,24 @@ class _MoreBar(_Window):
 
 # ------------------------------------------------------------------ demo
 
+_SAMPLES = [
+    ("@ Demo sender in Team Dev", "@Alex Doe can you check the prod release notes before 4 pm?"),
+    ("Demo sender", "Direct message sample. Click to open Chat, ✕ to dismiss."),
+    ("Demo sender", "Prod release — Hi Alex, the notes are ready for review"),
+    ("In 10 min: Sprint planning", "11:30–12:00 · Google Meet"),
+]
+
+
+def demo_banners(count: int) -> list[Banner]:
+    """Sample banners for --demo: Chat, email and calendar ones, in three groups."""
+    out = []
+    for i in range(count):
+        title, body = _SAMPLES[i % len(_SAMPLES)]
+        source = {2: "mail", 3: "calendar"}.get(i % len(_SAMPLES), "chat")
+        out.append(Banner(title, f"{body} (#{i + 1})", "https://chat.google.com/", f"demo{i % 3}", source))
+    return out
+
+
 def demo(count: int = 6, seconds: float = 6) -> dict:
     """Show sample banners (stacking past MAX_VISIBLE); report whether focus stayed put."""
     from . import config, icons
@@ -644,17 +635,8 @@ def demo(count: int = 6, seconds: float = 6) -> dict:
     mgr = PopupManager(on_click=lambda url: None, sound=True, icon_images=icons.banner_icons(config.load()))
     if mgr.failed:
         return {"shown": False}
-    samples = [
-        ("@ Demo sender in Team Dev", "@Alex Doe can you check the prod release notes before 4 pm?"),
-        ("Demo sender", "Direct message sample. Click to open Chat, ✕ to dismiss."),
-        ("Demo sender", "Prod release — Hi Alex, the notes are ready for review"),
-        ("In 10 min: Sprint planning", "11:30–12:00 · Google Meet"),
-    ]
-    for i in range(count):
-        title, body = samples[i % len(samples)]
-        source = {2: "mail", 3: "calendar"}.get(i % len(samples), "chat")
-        mgr._queue.put(("show", Banner(title, f"{body} (#{i + 1})", "https://chat.google.com/",
-                                       f"demo{i % 3}", source)))
+    for banner in demo_banners(count):
+        mgr._queue.put(("show", banner))
         time.sleep(0.6)
     time.sleep(1.0)
     after = foreground_window()

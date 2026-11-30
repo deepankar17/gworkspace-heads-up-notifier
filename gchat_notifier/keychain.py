@@ -17,6 +17,7 @@ import secrets
 import subprocess
 import zlib
 
+WHERE = "The token stays on this Mac, in your login Keychain."  # shown in Settings
 SECURITY = "/usr/bin/security"
 SERVICE = "gchat-notifier"  # the item's name in Keychain Access
 ACCOUNT = "oauth-token"

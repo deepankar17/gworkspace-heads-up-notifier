@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sys
 import webbrowser
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
-if sys.platform == "darwin":
+from .config import MAC
+
+if MAC:
     from . import keychain as vault  # the login Keychain; token.bin only marks "signed in"
 else:
     from . import dpapi as vault  # token.bin holds the token, encrypted for this Windows user

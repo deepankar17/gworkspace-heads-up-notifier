@@ -7,12 +7,11 @@ import functools
 import logging
 import math
 import os
-import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .config import APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, ICON_FILE, MAIL_ICON_FILE
+from .config import MAC, APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, ICON_FILE, MAIL_ICON_FILE
 from .launcher import chrome_target
 
 log = logging.getLogger(__name__)
@@ -29,7 +28,7 @@ def _chrome_app_icon(cfg: dict) -> Path | None:
     if target is None or not target[2]:
         return None
     _, profile, app_id = target
-    if sys.platform == "darwin":  # Chrome keeps the app's PNGs by size: take the largest
+    if MAC:  # Chrome keeps the app's PNGs by size: take the largest
         folder = (Path.home() / "Library" / "Application Support" / "Google" / "Chrome" / profile
                   / "Web Applications" / "Manifest Resources" / app_id / "Icons")
         pngs = [p for p in folder.glob("*.png") if p.stem.isdigit()] if folder.is_dir() else []

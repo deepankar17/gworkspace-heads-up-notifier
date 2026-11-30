@@ -9,7 +9,8 @@ import os
 import sys
 from pathlib import Path
 
-MAC = sys.platform == "darwin"
+MAC = sys.platform == "darwin"  # the one platform check; osutil re-exports it
+MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 APP_NAME = "gchat-notifier"  # data folder name
 DISPLAY_NAME = "GWorkspace Heads-Up Notifier"  # what people see: tray, alerts, Start menu, Installed apps
@@ -89,8 +90,7 @@ DEFAULTS: dict = {
     "chat_window_title_regex": r"(^|\s)Google Chat($|\s)|^(\(\d+\)\s*)?Chat(\s[-\u2013|].*)?$",
     # Filled in by --setup from the Chrome "Google Chat" app shortcut.
     "chat_pwa": {
-        "chrome": ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" if MAC
-                   else r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        "chrome": MAC_CHROME if MAC else r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         "profile": "Default",
         "app_id": "",
     },

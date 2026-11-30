@@ -71,7 +71,7 @@ class MacBannerTests(unittest.TestCase):
 
     def test_cross_closes_without_opening(self):
         card = self.show("cross")
-        card.clicked_at(*centre(card._targets[0][0]))
+        card.clicked_at(*centre(card.close_target[0]))
         pump(0.3)
         self.assertEqual(self.opened, [])
         self.assertNotIn(card, self.mgr._cards)
@@ -87,13 +87,13 @@ class MacBannerTests(unittest.TestCase):
 
     def test_snooze_choices_and_near_miss(self):
         card = self.show("snooze")
-        card.clicked_at(*centre(card._targets[1][0]))  # "Snooze"
+        card.clicked_at(*centre(card.foot_targets[0][0]))  # "Snooze"
         self.assertIn(card, self.mgr._cards)
         foot_x, foot_y, foot_w, foot_h = card._foot_frame
         card.clicked_at(foot_x + foot_w - 2, foot_y + foot_h / 2)  # past the last choice: nothing
         self.assertEqual(self.opened, [])
         self.assertIn(card, self.mgr._cards)
-        card.clicked_at(*centre(card._targets[2][0]))  # "15 min"
+        card.clicked_at(*centre(card.foot_targets[1][0]))  # "15 min"
         pump(0.3)
         self.assertEqual(self.opened, [])
         self.assertNotIn(card, self.mgr._cards)
@@ -114,7 +114,7 @@ class MacBannerTests(unittest.TestCase):
         tops = [c.panel.frame().origin.y for c in self.mgr._cards]
         self.assertEqual(tops, sorted(tops, reverse=True))  # newest on top, the rest below it
         self.assertEqual(self.mgr._cards[0].banner.title, "T5")
-        self.mgr._bar.clicked_at(*centre(self.mgr._bar._targets[0][0]))  # Clear all
+        self.mgr._bar.clicked_at(*centre(self.mgr._bar.clear_target[0]))  # Clear all
         pump(0.3)
         self.assertEqual((len(self.mgr._cards), len(self.mgr._waiting), self.mgr._bar), (0, 0, None))
 

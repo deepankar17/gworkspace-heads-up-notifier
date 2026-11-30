@@ -25,7 +25,6 @@ OSASCRIPT = "/usr/bin/osascript"
 
 # Started programs live on their own: not tied to this process (keyword arguments for Popen).
 POPEN_DETACHED = {"start_new_session": True}
-DETACHED = 0  # Windows creation flags; nothing on macOS
 
 
 def frozen() -> bool:
@@ -78,7 +77,10 @@ def lock_path(name: str) -> Path:
     return APP_DIR / (re.sub(r"[^\w.-]", "_", name.rsplit("\\", 1)[-1]) + ".lock")
 
 
-def acquire_single_instance(name: str = "Local\\gchat-notifier-tray"):
+TRAY_LOCK = "Local\\gchat-notifier-tray"  # the menu bar app's lock (Windows: its mutex name)
+
+
+def acquire_single_instance(name: str = TRAY_LOCK):
     """An open, locked file to keep alive, or None if another copy is already running.
     The lock goes with the process, also when it crashes; the file holds its pid."""
     import fcntl
@@ -98,10 +100,29 @@ def acquire_single_instance(name: str = "Local\\gchat-notifier-tray"):
     return handle
 
 
+def lock_holder(name: str) -> int | None:
+    """The pid of the other running copy that holds lock `name`, else None (an old file left
+    behind by a copy that ended does not count: its lock went with it)."""
+    import fcntl
+
+    try:
+        with open(lock_path(name), "r+", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:  # held: the file holds its pid
+                pid = int(handle.read().strip() or 0)
+                return pid if pid and pid != os.getpid() else None
+            return None
+    except (OSError, ValueError):
+        return None
+
+
 def focus_existing(name: str, title: str) -> None:
     """Bring the copy that holds lock `name` to the front (Settings opened twice)."""
+    pid = lock_holder(name)
+    if pid is None:
+        return
     try:
-        pid = int(lock_path(name).read_text(encoding="utf-8").strip())
         from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
         app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
         if app is not None:
@@ -110,29 +131,33 @@ def focus_existing(name: str, title: str) -> None:
         log.debug("could not bring %s forward: %s", title, exc)
 
 
-MB_QUESTION = 0x4 | 0x20  # Yes/No with a question mark (same values as Windows)
-IDYES = 6
-
 _DIALOG = """on run argv
     if (item 3 of argv) is "yesno" then
-        set answer to display dialog (item 1 of argv) with title (item 2 of argv) buttons {"No", "Yes"} default button "Yes" with icon note
+        set choices to {"No", "Yes"}
     else
-        set answer to display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon note
+        set choices to {"OK"}
     end if
+    set answer to display dialog (item 1 of argv) with title (item 2 of argv) buttons choices default button (last item of choices) with icon note
     return button returned of answer
 end run"""
 
 
-def message_box(text: str, title: str, flags: int = 0x40) -> int:
-    """A dialog in front of everything; IDYES when Yes was chosen. Text goes in as arguments,
-    never inside the script."""
-    kind = "yesno" if flags & 0x4 else "ok"
+def _dialog(text: str, title: str, kind: str) -> str:
+    """The button chosen ("" if none). Text goes in as arguments, never inside the script."""
     try:
         result = subprocess.run([OSASCRIPT, "-e", _DIALOG, text, title, kind],
                                 capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired):
-        return 0
-    return IDYES if result.stdout.strip() == "Yes" else 1
+        return ""
+    return result.stdout.strip()
+
+
+def ask_yes_no(text: str, title: str) -> bool:
+    return _dialog(text, title, "yesno") == "Yes"
+
+
+def inform(text: str, title: str) -> None:
+    _dialog(text, title, "ok")
 
 
 def set_dpi_aware() -> None:
@@ -198,26 +223,28 @@ def _on_screen_windows() -> list:
     return list(Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or [])
 
 
+def _titles_shared() -> bool:
+    """macOS shares other apps' window titles only with Screen Recording permission (asking
+    for it would show a prompt; this only checks)."""
+    try:
+        import Quartz
+        return bool(Quartz.CGPreflightScreenCaptureAccess())
+    except (ImportError, AttributeError):
+        return True  # older macOS: titles are shared
+
+
 def foreground_title() -> str:
     try:
         app = _front_app()
         if app is None:
             return ""
-        return front_title(_on_screen_windows(), app.processIdentifier(), app.localizedName() or "")
+        name = app.localizedName() or ""
+        if not _titles_shared():  # the window list would have no titles: skip asking for it
+            return name
+        return front_title(_on_screen_windows(), app.processIdentifier(), name)
     except Exception as exc:
         log.debug("front window unknown: %s", exc)
         return ""
-
-
-def foreground_matches(title_regex: str) -> bool:
-    """True when the front window's title (or, without that permission, the front app's name)
-    matches: the Chat app is "Google Chat"."""
-    if not title_regex:
-        return False
-    try:
-        return bool(re.search(title_regex, foreground_title()))
-    except re.error:
-        return False
 
 
 def flip_work_area(primary_height: float, visible: tuple[float, float, float, float]) -> tuple[int, int, int, int]:
@@ -257,6 +284,19 @@ def quiet_now() -> bool:
     except Exception as exc:
         log.debug("full-screen check failed: %s", exc)
         return False
+
+
+SOUND = "Glass"  # a standard macOS alert sound
+
+
+def play_alert_sound() -> None:
+    try:
+        from AppKit import NSSound
+        sound = NSSound.soundNamed_(SOUND)
+        if sound is not None:
+            sound.play()
+    except Exception:
+        pass
 
 
 def dark_mode() -> bool:

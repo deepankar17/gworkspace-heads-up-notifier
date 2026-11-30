@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json
 import logging
-import sys
 import threading
 import tkinter as tk
 import webbrowser
@@ -32,10 +31,8 @@ BOOL_KEYS = ("mentions_include_direct_messages", "mentions_include_all", "notify
              "skip_when_chat_focused", "email_alerts", "email_include_cc", "calendar_alerts", "calendar_invites",
              "sound")
 LINK, MUTED, ERROR = "#0a64d8", "#6e6e73", "#b3261e"
-MAC = sys.platform == "darwin"
+MAC = config.MAC
 HEADING_FONT = ("Helvetica Neue", 13, "bold") if MAC else ("Segoe UI Semibold", 10)
-TOKEN_NOTE = ("The token stays on this Mac, in your login Keychain." if MAC
-              else "The token stays on this PC, encrypted for your Windows account.")
 
 
 # ------------------------------------------------------------------ form <-> config
@@ -199,7 +196,7 @@ class SettingsWindow:
         self.signout_button.pack(side="left", padx=(6, 0))
         ttk.Label(tab, wraplength=470, justify="left", foreground=MUTED, text=(
             "Sign-in opens in your browser (the Chrome profile of your Google Chat app when there "
-            f"is one). {TOKEN_NOTE}")).pack(anchor="w", pady=(10, 0))
+            f"is one). {auth.vault.WHERE}")).pack(anchor="w", pady=(10, 0))
 
     def _alerts(self, tabs):
         tab = self._tab(tabs, "Alerts")

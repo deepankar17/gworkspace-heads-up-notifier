@@ -12,9 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from gchat_notifier import install_mac, keychain, macutil, popup_mac
-
-MAC = sys.platform == "darwin"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+from gchat_notifier.config import MAC, MAC_CHROME as CHROME
 
 
 class FrontWindowTests(unittest.TestCase):
@@ -95,7 +93,7 @@ class InstallMacTests(unittest.TestCase):
     def test_setup_once_then_follows_a_moved_app(self):
         import plistlib
         with tempfile.TemporaryDirectory() as tmp:
-            agent, mark = Path(tmp) / "agent.plist", Path(tmp) / "mark.json"
+            agent, mark = Path(tmp) / "agent.plist", Path(tmp) / "mark.done"
             with mock.patch.object(install_mac, "AGENT", agent), mock.patch.object(install_mac, "SETUP_MARK", mark), \
                     mock.patch.object(install_mac, "APP_DIR", Path(tmp)), \
                     mock.patch.object(install_mac, "find_chrome", return_value=None), \
@@ -206,10 +204,28 @@ class LiveMacTests(unittest.TestCase):
             self.assertIsNotNone(first)
             self.assertIsNone(macutil.acquire_single_instance("Local\\test-instance"))
             self.assertEqual(macutil.lock_path("Local\\test-instance").read_text(), str(os.getpid()))
+            self.assertIsNone(macutil.lock_holder("Local\\test-instance"))  # held by this very process
             first.close()
+            self.assertIsNone(macutil.lock_holder("Local\\test-instance"))  # an old file: nobody holds it
             again = macutil.acquire_single_instance("Local\\test-instance")
             self.assertIsNotNone(again)
             again.close()
+
+    def test_lock_holder_names_the_other_running_copy(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(macutil, "APP_DIR", Path(tmp)):
+            holder = subprocess.Popen(
+                [sys.executable, "-c", "import sys, time; from pathlib import Path; from unittest import mock; "
+                 "from gchat_notifier import macutil; "
+                 "mock.patch.object(macutil, 'APP_DIR', Path(sys.argv[1])).start(); "
+                 "h = macutil.acquire_single_instance('Local\\\\test-holder'); print('ready', flush=True); "
+                 "time.sleep(30)", tmp], stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "ready")
+                self.assertEqual(macutil.lock_holder("Local\\test-holder"), holder.pid)
+            finally:
+                holder.kill()
+                holder.wait()
+            self.assertIsNone(macutil.lock_holder("Local\\test-holder"))  # its lock went with it
 
     def test_screen_and_front_app_queries_answer(self):
         left, top, right, bottom = macutil.work_area()

@@ -48,14 +48,19 @@ def profile_url_ok(url: str | None) -> bool:
     return any(_host_ok(url, host) for host in _PROFILE_HOSTS)
 
 
+def profile_ok(profile: str) -> bool:
+    """A Chrome profile folder name: no path parts, and not "." or ".." (outside Chrome's folder)."""
+    return bool(PROFILE_RE.match(profile)) and profile.strip(". ") != ""
+
+
 def chrome_target(cfg: dict) -> tuple[str, str, str] | None:
     """(Chrome's program, profile, app_id) of the Chat app's Chrome, validated once for every caller.
     app_id is "" when missing or malformed; None when Chrome or the profile is unusable."""
     pwa = cfg.get("chat_pwa") or {}
     chrome = pwa.get("chrome") or ""
     profile = pwa.get("profile") or "Default"
-    if not chrome or not Path(chrome).exists() or not PROFILE_RE.match(profile) or profile.strip(". ") == "":
-        return None  # "." / ".." would point outside Chrome's user-data folder
+    if not chrome or not Path(chrome).exists() or not profile_ok(profile):
+        return None
     app_id = pwa.get("app_id") or ""
     return chrome, profile, app_id if APP_ID_RE.match(app_id) else ""
 

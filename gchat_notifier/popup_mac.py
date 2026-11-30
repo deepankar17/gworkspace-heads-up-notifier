@@ -18,9 +18,11 @@ import logging
 import time
 import types
 
+from PIL import ImageColor
+
 from . import macutil
-from .popup import (BASE_BAR_H, BASE_H, BASE_W, SNOOZE_CHOICES, Banner, PopupManager, _palette,
-                    banner_label)
+from .popup import (BASE_BAR_H, BASE_H, BASE_W, SNOOZE_CHOICES, Banner, PopupManager, _palette, banner_label,
+                    demo_banners)
 from .watcher import clip
 
 log = logging.getLogger(__name__)
@@ -28,14 +30,15 @@ log = logging.getLogger(__name__)
 PAD_X, PAD_Y, ICON, ICON_GAP = 12, 10, 36, 10
 HEAD_H, TITLE_H, FOOT_H, CLOSE_W, TIME_W = 14, 18, 15, 16, 36
 BODY_LINE_H, BODY_MAX_LINES = 15, 3
-SOUND = "Glass"  # a standard macOS alert sound
+TEXT_X = PAD_X + ICON + ICON_GAP
+TEXT_W = BASE_W - TEXT_X - PAD_X
 
 
 # ------------------------------------------------------------------ layout (pure, tested anywhere)
 
 def card_layout(body_h: float, width: int = BASE_W) -> dict:
     """Frames (x, y, w, h) of a banner's parts, measured from its top-left corner, and its height."""
-    text_x = PAD_X + ICON + ICON_GAP
+    text_x = TEXT_X
     text_w = width - text_x - PAD_X
     body_h = min(max(body_h, BODY_LINE_H), BODY_LINE_H * BODY_MAX_LINES + 2)
     title_y = PAD_Y + HEAD_H + 2
@@ -67,11 +70,6 @@ def to_appkit_origin(x: float, y: float, height: float, primary_height: float) -
     """A window's top-left corner measured from the top of the primary screen, as the bottom-left
     origin AppKit uses."""
     return x, primary_height - y - height
-
-
-def _rgb(hex_colour: str) -> tuple[float, float, float]:
-    value = hex_colour.lstrip("#")
-    return tuple(int(value[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
 
 
 # ------------------------------------------------------------------ AppKit classes (made on first use)
@@ -109,21 +107,21 @@ def _classes() -> types.SimpleNamespace:
             found = objc.super(GCNBannerView, self).hitTest_(point)
             return self if found is not None else None
 
+        def _owner(self):
+            return getattr(self, "owner", None)  # None once the banner is gone
+
         def mouseDown_(self, event):
-            owner = getattr(self, "owner", None)
-            if owner is not None:
+            if self._owner() is not None:
                 point = self.convertPoint_fromView_(event.locationInWindow(), None)
-                owner.clicked_at(point.x, point.y)
+                self._owner().clicked_at(point.x, point.y)
 
         def mouseEntered_(self, _event):
-            owner = getattr(self, "owner", None)
-            if owner is not None:
-                owner.hover(True)
+            if self._owner() is not None:
+                self._owner().hover(True)
 
         def mouseExited_(self, _event):
-            owner = getattr(self, "owner", None)
-            if owner is not None:
-                owner.hover(False)
+            if self._owner() is not None:
+                self._owner().hover(False)
 
     class GCNBannerCall(Foundation.NSObject):
         """Timer target: runs a Python callable once, logging (never raising) its errors."""
@@ -139,8 +137,9 @@ def _classes() -> types.SimpleNamespace:
     return types.SimpleNamespace(Panel=GCNBannerPanel, View=GCNBannerView, Call=GCNBannerCall)
 
 
+@functools.cache
 def _colour(hex_colour: str):
-    r, g, b = _rgb(hex_colour)
+    r, g, b = (c / 255.0 for c in ImageColor.getrgb(hex_colour))
     return _appkit().NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0)
 
 
@@ -155,9 +154,10 @@ def _ns_image(image, points: int):
     return ns
 
 
-def _font(size: float, weight: str = ""):
+@functools.cache
+def _font(size: float, bold: bool = False):
     ak = _appkit()
-    if weight:
+    if bold:
         try:
             return ak.NSFont.systemFontOfSize_weight_(size, ak.NSFontWeightSemibold)
         except AttributeError:
@@ -165,10 +165,10 @@ def _font(size: float, weight: str = ""):
     return ak.NSFont.systemFontOfSize_(size)
 
 
-def _label(text: str, frame, size: float, colour: str, weight: str = "", wrap: bool = False):
+def _label(text: str, frame, size: float, colour: str, bold: bool = False, wrap: bool = False):
     ak = _appkit()
     field = ak.NSTextField.wrappingLabelWithString_(text) if wrap else ak.NSTextField.labelWithString_(text)
-    field.setFont_(_font(size, weight))
+    field.setFont_(_font(size, bold))
     field.setTextColor_(_colour(colour))
     if wrap:
         field.setMaximumNumberOfLines_(BODY_MAX_LINES)
@@ -177,13 +177,6 @@ def _label(text: str, frame, size: float, colour: str, weight: str = "", wrap: b
     if frame is not None:
         field.setFrame_(ak.NSMakeRect(*frame))
     return field
-
-
-def _text_height(text: str, width: float, size: float) -> float:
-    """Height the wrapped body text needs at this width."""
-    ak = _appkit()
-    field = _label(text, None, size, "#000000", wrap=True)
-    return field.cell().cellSizeForBounds_(ak.NSMakeRect(0, 0, width, 10_000)).height
 
 
 def _after(ms: float, fn):
@@ -217,7 +210,7 @@ class MacPopupManager(PopupManager):
         try:
             ak = _appkit()
             ak.NSApplication.sharedApplication()  # windows need the app object
-            self._palette = self._theme()
+            self._palette = _palette(macutil.dark_mode())
             self._photos = {source: _ns_image(image, ICON)
                             for source, image in self._icon_images.items() if image is not None}
         except Exception:
@@ -237,17 +230,6 @@ class MacPopupManager(PopupManager):
     def _more_bar(self) -> "_MacMoreBar":
         return _MacMoreBar(self)
 
-    def _theme(self) -> dict:
-        return _palette(macutil.dark_mode())
-
-    def _chime(self) -> None:
-        try:
-            sound = _appkit().NSSound.soundNamed_(SOUND)
-            if sound is not None:
-                sound.play()
-        except Exception:
-            pass
-
     def guard_focus(self) -> None:
         """Nothing to guard: the panels cannot take focus at all."""
 
@@ -259,9 +241,9 @@ class _MacWindow:
         ak = _appkit()
         self.mgr = mgr
         self._x = self._y = None
+        self._screen_h = 0.0  # primary screen height, read when the window moves
         self._gone = False
         self.height = height
-        self._targets: list = []  # ((x, y, w, h), action): clicks that do something else than the default
         rect = ak.NSMakeRect(-10_000, -10_000, BASE_W, height)
         panel = _classes().Panel.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, ak.NSWindowStyleMaskBorderless | ak.NSWindowStyleMaskNonactivatingPanel,
@@ -298,8 +280,12 @@ class _MacWindow:
     def add(self, view) -> None:
         self.view.addSubview_(view)
 
+    def targets(self) -> list:
+        """((x, y, w, h), action) of the parts that do something else than default_click."""
+        return []
+
     def clicked_at(self, x: float, y: float) -> None:
-        action = hit(self._targets, x, y)
+        action = hit(self.targets(), x, y)
         (action or self.default_click)()
 
     def default_click(self) -> None:
@@ -313,6 +299,7 @@ class _MacWindow:
             return
         first = self._x is None
         self._x, self._y = x, y
+        self._screen_h = macutil.primary_screen().frame().size.height
         if first:
             self.panel.orderFrontRegardless()  # visible without making our app the active one
         if first and slide_in:
@@ -322,8 +309,7 @@ class _MacWindow:
             self.panel.setAlphaValue_(0.97)
 
     def _place(self, x: float, y: float) -> None:
-        primary = macutil.primary_screen().frame().size.height
-        self.panel.setFrameOrigin_(to_appkit_origin(x, y, self.height, primary))
+        self.panel.setFrameOrigin_(to_appkit_origin(x, y, self.height, self._screen_h))
 
     def _animate(self, step: int, steps: int = 9) -> None:
         if self._gone:
@@ -345,20 +331,24 @@ class _MacWindow:
 
 class _MacCard(_MacWindow):
     def __init__(self, mgr: MacPopupManager, banner: Banner):
+        ak = _appkit()
         palette = mgr._palette
-        body = clip(banner.body, 120)
-        text_w = card_layout(0)["body"][2]
-        parts = card_layout(_text_height(body, text_w, 12) if body else 0)
+        body_text = clip(banner.body, 120)
+        body = _label(body_text, None, 12, palette["body"], wrap=True) if body_text else None
+        body_h = body.cell().cellSizeForBounds_(ak.NSMakeRect(0, 0, TEXT_W, 10_000)).height if body else 0
+        parts = card_layout(body_h)
         super().__init__(mgr, parts["height"])
         self.banner = banner
         self._timer = None
         self._closing = False
         self._foot: list = []  # the footer's links, replaced by the Snooze choices
+        self.close_target = (parts["close"], self.close)
+        self.foot_targets: list = []  # the footer's links, then (Snooze open) the row itself
 
         photo = mgr._photos.get(banner.source) or mgr._photos.get("chat")
         if photo is not None:
-            icon = _appkit().NSImageView.imageViewWithImage_(photo)
-            icon.setFrame_(_appkit().NSMakeRect(*parts["icon"]))
+            icon = ak.NSImageView.imageViewWithImage_(photo)
+            icon.setFrame_(ak.NSMakeRect(*parts["icon"]))
             self.add(icon)
         self.add(_label(banner_label(banner), parts["label"], 10, palette["meta"]))
         self.add(_label(time.strftime("%H:%M", time.localtime(banner.at)), parts["time"], 10, palette["meta"]))
@@ -367,11 +357,11 @@ class _MacCard(_MacWindow):
         cx, cy, cw, ch = parts["close"]
         close.setFrameOrigin_((cx + 2, cy + 2))
         self.add(close)
-        self.add(_label(clip(banner.title, 60), parts["title"], 13, palette["title"], weight="semibold"))
-        if body:
-            self.add(_label(body, parts["body"], 12, palette["body"], wrap=True))
+        self.add(_label(clip(banner.title, 60), parts["title"], 13, palette["title"], bold=True))
+        if body is not None:
+            body.setFrame_(ak.NSMakeRect(*parts["body"]))
+            self.add(body)
         self._foot_frame = parts["foot"]
-        self._targets = [(parts["close"], self.close)]
         self._links([("Snooze", self._show_snooze_choices)])
         self._start_timer()
 
@@ -379,23 +369,25 @@ class _MacCard(_MacWindow):
         """Lay out clickable texts in the footer, left to right."""
         for view in self._foot:
             view.removeFromSuperview()
-        self._foot = []
-        self._targets = self._targets[:1]  # keep the cross
+        self._foot, self.foot_targets = [], []
         x, y, _, h = self._foot_frame
         for text, action in links:
-            link = _label(text, None, 11, self.mgr._palette["link"], weight="semibold")
+            link = _label(text, None, 11, self.mgr._palette["link"], bold=True)
             link.sizeToFit()
             width = link.frame().size.width
             link.setFrameOrigin_((x, y))
             self.add(link)
             self._foot.append(link)
-            self._targets.append(((x - 2, y - 2, width + 4, h + 4), action))
+            self.foot_targets.append(((x - 2, y - 2, width + 4, h + 4), action))
             x += width + 12
+
+    def targets(self) -> list:
+        return [self.close_target, *self.foot_targets]
 
     def _show_snooze_choices(self) -> None:
         mgr = self.mgr
         self._links([(text, (lambda m=minutes: mgr._snooze(self, m))) for text, minutes in SNOOZE_CHOICES])
-        self._targets.append((self._foot_frame, lambda: None))  # a near miss between choices does nothing
+        self.foot_targets.append((self._foot_frame, lambda: None))  # a near miss between choices does nothing
 
     def default_click(self) -> None:
         if not self._closing:
@@ -445,13 +437,16 @@ class _MacMoreBar(_MacWindow):
         middle = (BASE_BAR_H - 16) / 2
         self._label = _label("", (PAD_X, middle, 220, 16), 12, palette["meta"])
         self.add(self._label)
-        clear = _label("Clear all", None, 12, palette["link"], weight="semibold")
+        clear = _label("Clear all", None, 12, palette["link"], bold=True)
         clear.sizeToFit()
         width = clear.frame().size.width
         x = BASE_W - PAD_X - width
         clear.setFrameOrigin_((x, middle))
         self.add(clear)
-        self._targets = [((x - 4, 0, width + 8 + PAD_X, BASE_BAR_H), lambda: mgr._clear_stack(lambda b: True))]
+        self.clear_target = ((x - 4, 0, width + 8 + PAD_X, BASE_BAR_H), lambda: mgr._clear_stack(lambda b: True))
+
+    def targets(self) -> list:
+        return [self.clear_target]
 
     def set_count(self, n: int) -> None:
         self._label.setStringValue_(f"+{n} more notification{'s' if n != 1 else ''}")
@@ -470,16 +465,7 @@ def demo(count: int = 6, seconds: float = 6) -> dict:
     mgr = MacPopupManager(on_click=lambda url: None, sound=True, icon_images=icons.banner_icons(config.load()))
     if mgr.failed:
         return {"shown": False}
-    samples = [
-        ("@ Demo sender in Team Dev", "@Alex Doe can you check the prod release notes before 4 pm?"),
-        ("Demo sender", "Direct message sample. Click to open Chat, ✕ to dismiss."),
-        ("Demo sender", "Prod release — Hi Alex, the notes are ready for review"),
-        ("In 10 min: Sprint planning", "11:30–12:00 · Google Meet"),
-    ]
-    for i in range(count):
-        title, body = samples[i % len(samples)]
-        source = {2: "mail", 3: "calendar"}.get(i % len(samples), "chat")
-        banner = Banner(title, f"{body} (#{i + 1})", "https://chat.google.com/", f"demo{i % 3}", source)
+    for i, banner in enumerate(demo_banners(count)):
         _after(300 + 600 * i, lambda b=banner: mgr._queue.put(("show", b)))
     result: dict = {}
 
