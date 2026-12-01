@@ -54,12 +54,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.link_client is not None:  # "" too: it fails below instead of starting the tray. The scripted twin of Settings → Choose client file…
         from .client_file import link_client_file
         try:
-            link_client_file(args.link_client)
+            removed = link_client_file(args.link_client)
         except (OSError, ValueError) as exc:  # logged too: the packaged exe has no console
             log.warning("client file not linked: %s", exc)
             print(f"Not linked: {exc}", file=sys.stderr)
             return 1
-        print("Client file linked. Next: sign in (Settings -> Sign in with Google, or --signin).")
+        print("Client file linked" + (" (the previous sign-in was removed)" if removed else "")
+              + ". Next: sign in (Settings -> Sign in with Google, or --signin).")
         return 0
 
     if args.settings:

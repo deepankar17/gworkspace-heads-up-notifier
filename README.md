@@ -172,9 +172,9 @@ Never type a password. If a page differs from these steps, stop and tell me.
    if it already exists.
 2. APIs & Services > Library: enable Google Chat API, People API, Gmail API and Google Calendar
    API. Open each one and check it says the API is enabled.
-3. Google Chat API > Configuration: app name "GWorkspace Heads-Up Notifier", avatar URL
-   https://www.gstatic.com/images/branding/product/2x/chat_48dp.png, a one-line description,
-   Interactive features OFF. Save.
+3. Google Chat API > Configuration: app name "GWorkspaceHeadsUpNotifier" (Chat allows 25
+   characters), avatar URL https://www.gstatic.com/images/branding/product/2x/chat_48dp.png,
+   a description of at most 40 characters, Interactive features OFF. Save.
 4. Google Auth Platform: Branding: app name "GWorkspace Heads-Up Notifier", my email as support
    and developer contact. Audience: Internal (if Internal is not offered, stop and tell me).
    Data access: add exactly these scopes and save:
@@ -215,9 +215,9 @@ your **organisation** so it counts as an internal app (no Google review needed).
 2. **APIs & Services → Library**: enable **Google Chat API**, **People API**, **Gmail API**
    and **Google Calendar API**.
 3. **Google Chat API → Configuration**: Google requires this page even though the notifier
-   posts nothing. App name `GWorkspace Heads-Up Notifier`, any avatar URL (for example
-   `https://www.gstatic.com/images/branding/product/2x/chat_48dp.png`), a short description,
-   **Interactive features off**. Save.
+   posts nothing. App name `GWorkspaceHeadsUpNotifier` (Chat allows at most 25 characters),
+   any avatar URL (for example `https://www.gstatic.com/images/branding/product/2x/chat_48dp.png`),
+   a description of at most 40 characters, **Interactive features off**. Save.
 4. **Google Auth Platform** (OAuth consent screen):
    - **Branding**: app name `GWorkspace Heads-Up Notifier`, your email as support and developer contact.
    - **Audience**: user type **Internal**.
@@ -232,7 +232,9 @@ your **organisation** so it counts as an internal app (no Google review needed).
      - `openid`, `.../auth/userinfo.email`
 5. **Clients → Create client**: type **Desktop app**, name `GWorkspace Heads-Up Notifier`.
    **Download the JSON file.** That is the file you choose in the app's Settings (or link with
-   `GWorkspaceHeadsUpNotifier.exe --link-client "<file>"`).
+   `GWorkspaceHeadsUpNotifier.exe --link-client "<file>"`). Linking a different client later
+   (a new project, say) also removes the old sign-in, because a token only works with the
+   client that issued it: sign in again afterwards.
 
 What each permission is for:
 
