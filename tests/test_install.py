@@ -1,9 +1,14 @@
+import sys
 import unittest
-import winreg
 from pathlib import Path
 from unittest import mock
 
-from gchat_notifier import install, winutil
+if sys.platform != "win32":
+    raise unittest.SkipTest("Windows set-up (registry, shortcuts); macOS: test_install_mac")
+
+import winreg  # noqa: E402
+
+from gchat_notifier import install, winutil  # noqa: E402
 
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe"
 

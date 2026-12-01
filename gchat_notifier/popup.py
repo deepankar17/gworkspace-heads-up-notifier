@@ -13,23 +13,23 @@ are our own borderless Tk windows:
 * they never take keyboard focus and follow the Windows light/dark setting;
 * while you present or run a full-screen app they wait (unless that kind may show then)
   and appear once you stop, unless cleared meanwhile.
+
+The stack logic here is shared with macOS: popup_mac.py draws the same banners as AppKit
+panels and plugs in through the hooks marked "window system" below.
 """
 
 from __future__ import annotations
 
-import ctypes
 import functools
 import logging
 import queue
 import threading
 import time
-import winreg
-from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 
 from .config import DISPLAY_NAME
+from .osutil import MAC, dark_mode, play_alert_sound, quiet_now, work_area
 from .watcher import clip, meeting_lead
-from .winutil import foreground_window, quiet_now, user32 as _user32, window_thread, work_area
 
 log = logging.getLogger(__name__)
 
@@ -40,19 +40,25 @@ IDLE_TICK_MS, BUSY_TICK_MS = 500, 100
 SNOOZE_CHOICES = (("5 min", 5), ("15 min", 15), ("1 hour", 60))  # (link text, minutes)
 SNOOZE_FONT = ("Segoe UI Semibold", 8)
 
-_user32.GetParent.argtypes = [wintypes.HWND]
-_user32.GetParent.restype = wintypes.HWND
-_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-_user32.GetWindowLongW.restype = ctypes.c_long
-_user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-_user32.SetWindowLongW.restype = ctypes.c_long
-_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                 ctypes.c_int, ctypes.c_int, wintypes.UINT]
+if not MAC:  # the Tk + Win32 window system; macOS: popup_mac.py
+    import ctypes
+    from ctypes import wintypes
+
+    from .winutil import foreground_window, user32 as _user32, window_thread
+
+    _user32.GetParent.argtypes = [wintypes.HWND]
+    _user32.GetParent.restype = wintypes.HWND
+    _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.GetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    _user32.SetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    _HWND_TOPMOST = wintypes.HWND(-1)
 
 _GWL_EXSTYLE = -20
 _WS_EX_TOPMOST, _WS_EX_TOOLWINDOW, _WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
 _SW_SHOWNOACTIVATE = 4
-_HWND_TOPMOST = wintypes.HWND(-1)
 _SWP_NOSIZE, _SWP_NOACTIVATE = 0x1, 0x10
 
 
@@ -162,15 +168,6 @@ def stack_positions(area: tuple[int, int, int, int], heights: list[int], width: 
     return out
 
 
-def dark_mode() -> bool:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
-    except OSError:
-        return False
-
-
 def banner_label(banner: Banner) -> str:
     """Small header above the title: which app the alert is from ("app": this app's own notices)."""
     return {"mail": "GMAIL", "calendar": "GOOGLE CALENDAR", "app": DISPLAY_NAME.upper()}.get(banner.source,
@@ -183,15 +180,6 @@ def _palette(dark: bool) -> dict:
                 "meta": "#98989d", "link": "#64a8ff"}
     return {"bg": "#f6f6f6", "border": "#dcdcdc", "title": "#1c1c1e", "body": "#3a3a3c",
             "meta": "#6e6e73", "link": "#0a64d8"}
-
-
-def _play_sound() -> None:
-    try:
-        import winsound
-        winsound.PlaySound("Notification.IM",
-                           winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-    except Exception:
-        pass
 
 
 # ------------------------------------------------------------------ manager
@@ -214,11 +202,43 @@ class PopupManager:
         self._held: list[Banner] = []  # may not show yet (presenting, alerts paused), oldest first; Tk thread
         self._bar: _MoreBar | None = None
         self.failed = False
+        self.scale = 1.0  # screen pixels per design pixel, set by the window system
+        self._start()
+
+    # -------------------------------------------------------------- window system (Tk + Win32)
+    # popup_mac.MacPopupManager replaces these with AppKit ones.
+
+    def _start(self) -> None:
+        """Start the window system; self.failed when banners cannot work."""
         self._thread_id = 0  # native id of the Tk thread, set when it starts
         fg = foreground_window()  # the user's window before any banner
         self._last_foreign = fg if fg and _user32.IsWindowVisible(fg) else None
         threading.Thread(target=self._run, name="popups", daemon=True).start()
         self._ready.wait(5)
+
+    def _after(self, ms: int, fn):
+        """Run fn in the banner thread after ms milliseconds."""
+        return self.root.after(ms, fn)
+
+    def _card(self, banner: Banner) -> "_Card":
+        return _Card(self, banner)
+
+    def _more_bar(self) -> "_MoreBar":
+        return _MoreBar(self)
+
+    def guard_focus(self) -> None:
+        """Remember the user's window; if a banner window took focus, hand it straight back."""
+        fg = foreground_window()
+        action = focus_action(fg, window_thread(fg), self._thread_id, self._last_foreign,
+                              bool(fg) and bool(_user32.IsWindowVisible(fg)))
+        if action is None:
+            return
+        kind, hwnd = action
+        if kind == "remember":
+            self._last_foreign = hwnd
+        elif _user32.IsWindow(hwnd):
+            _user32.SetForegroundWindow(hwnd)
+            log.debug("focus returned to the user's window")
 
     # -------------------------------------------------------------- public (any thread)
 
@@ -294,20 +314,6 @@ class PopupManager:
         self._photos = {source: ImageTk.PhotoImage(image.resize((size, size)), master=self.root)
                         for source, image in icon_images.items() if image is not None}
 
-    def guard_focus(self) -> None:
-        """Remember the user's window; if a banner window took focus, hand it straight back."""
-        fg = foreground_window()
-        action = focus_action(fg, window_thread(fg), self._thread_id, self._last_foreign,
-                              bool(fg) and bool(_user32.IsWindowVisible(fg)))
-        if action is None:
-            return
-        kind, hwnd = action
-        if kind == "remember":
-            self._last_foreign = hwnd
-        elif _user32.IsWindow(hwnd):
-            _user32.SetForegroundWindow(hwnd)
-            log.debug("focus returned to the user's window")
-
     def _drain(self) -> None:
         self.guard_focus()
         arrivals: list[Banner] = []
@@ -349,7 +355,7 @@ class PopupManager:
         except Exception:
             log.exception("banner update failed")
         # Banners can only steal focus while they exist; tick slowly when none are up.
-        self.root.after(BUSY_TICK_MS if self._cards or self._bar else IDLE_TICK_MS, self._drain)
+        self._after(BUSY_TICK_MS if self._cards or self._bar else IDLE_TICK_MS, self._drain)
 
     def _px(self, value: float) -> int:
         return int(round(value * self.scale))
@@ -361,11 +367,11 @@ class PopupManager:
         new_on_top, keep, self._waiting = plan_stack(arrivals, visible, self._waiting)
         for card in self._cards[keep:]:  # pushed behind the bar
             card.close(animate=False, relayout=False)  # also cancels its auto-close timer
-        new_cards = [_Card(self, banner) for banner in new_on_top]
+        new_cards = [self._card(banner) for banner in new_on_top]
         self._cards = new_cards + self._cards[:keep]
         self._layout(new=set(new_cards))
         if self._sound:
-            _play_sound()
+            play_alert_sound()
 
     def _clear(self, match) -> None:
         """Close matching banners everywhere: on screen, waiting, snoozed and held back."""
@@ -383,13 +389,13 @@ class PopupManager:
 
     def _refill(self) -> None:
         while len(self._cards) < MAX_VISIBLE and self._waiting:
-            self._cards.append(_Card(self, self._waiting.pop(0)))
+            self._cards.append(self._card(self._waiting.pop(0)))
 
     def _layout(self, new: "set[_Card] | None" = None) -> None:
         width, gap, margin = self._px(BASE_W), self._px(BASE_GAP), self._px(BASE_MARGIN)
         if self._waiting:
             if self._bar is None:
-                self._bar = _MoreBar(self)
+                self._bar = self._more_bar()
             self._bar.set_count(len(self._waiting))
         elif self._bar is not None:
             self._bar.destroy()
@@ -622,6 +628,24 @@ class _MoreBar(_Window):
 
 # ------------------------------------------------------------------ demo
 
+_SAMPLES = [
+    ("@ Demo sender in Team Dev", "@Alex Doe can you check the prod release notes before 4 pm?"),
+    ("Demo sender", "Direct message sample. Click to open Chat, ✕ to dismiss."),
+    ("Demo sender", "Prod release — Hi Alex, the notes are ready for review"),
+    ("In 10 min: Sprint planning", "11:30–12:00 · Google Meet"),
+]
+
+
+def demo_banners(count: int) -> list[Banner]:
+    """Sample banners for --demo: Chat, email and calendar ones, in three groups."""
+    out = []
+    for i in range(count):
+        title, body = _SAMPLES[i % len(_SAMPLES)]
+        source = {2: "mail", 3: "calendar"}.get(i % len(_SAMPLES), "chat")
+        out.append(Banner(title, f"{body} (#{i + 1})", "https://chat.google.com/", f"demo{i % 3}", source))
+    return out
+
+
 def demo(count: int = 6, seconds: float = 6) -> dict:
     """Show sample banners (stacking past MAX_VISIBLE); report whether focus stayed put."""
     from . import config, icons
@@ -630,17 +654,8 @@ def demo(count: int = 6, seconds: float = 6) -> dict:
     mgr = PopupManager(on_click=lambda url: None, sound=True, icon_images=icons.banner_icons(config.load()))
     if mgr.failed:
         return {"shown": False}
-    samples = [
-        ("@ Demo sender in Team Dev", "@Alex Doe can you check the prod release notes before 4 pm?"),
-        ("Demo sender", "Direct message sample. Click to open Chat, ✕ to dismiss."),
-        ("Demo sender", "Prod release — Hi Alex, the notes are ready for review"),
-        ("In 10 min: Sprint planning", "11:30–12:00 · Google Meet"),
-    ]
-    for i in range(count):
-        title, body = samples[i % len(samples)]
-        source = {2: "mail", 3: "calendar"}.get(i % len(samples), "chat")
-        mgr._queue.put(("show", Banner(title, f"{body} (#{i + 1})", "https://chat.google.com/",
-                                       f"demo{i % 3}", source)))
+    for banner in demo_banners(count):
+        mgr._queue.put(("show", banner))
         time.sleep(0.6)
     time.sleep(1.0)
     after = foreground_window()

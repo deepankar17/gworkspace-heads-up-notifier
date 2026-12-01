@@ -1,10 +1,15 @@
+import sys
 import unittest
 import webbrowser
 from unittest import mock
 
-from gchat_notifier import auth, dpapi
+from gchat_notifier import auth
+
+if sys.platform == "win32":
+    from gchat_notifier import dpapi
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows DPAPI; macOS: test_macos.KeychainTests")
 class DpapiTests(unittest.TestCase):
     def test_round_trip_and_ciphertext_differs(self):
         secret = b'{"refresh_token": "1//abc"}'

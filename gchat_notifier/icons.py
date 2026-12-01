@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .config import (APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, GOOGLE_CHAT_ICON_FILE, ICON_FILE,
+from .config import (MAC, APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, GOOGLE_CHAT_ICON_FILE, ICON_FILE,
                      MAIL_ICON_FILE, write_atomic)
 from .launcher import chrome_target
 
@@ -39,6 +39,11 @@ def _chrome_app_icon(cfg: dict) -> Path | None:
     if target is None or not target[2]:
         return None
     _, profile, app_id = target
+    if MAC:  # Chrome keeps the app's PNGs by size: take the largest
+        folder = (Path.home() / "Library" / "Application Support" / "Google" / "Chrome" / profile
+                  / "Web Applications" / "Manifest Resources" / app_id / "Icons")
+        pngs = [p for p in folder.glob("*.png") if p.stem.isdigit()] if folder.is_dir() else []
+        return max(pngs, key=lambda p: int(p.stem)) if pngs else None
     folder = (Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data"
               / profile / "Web Applications" / f"_crx_{app_id}")
     icons = sorted(folder.glob("*.ico")) if folder.is_dir() else []
@@ -203,7 +208,7 @@ def write_app_icons() -> None:
 
 @functools.lru_cache(maxsize=4)
 def _font(size: int):
-    for name in ("segoeuib.ttf", "arialbd.ttf"):
+    for name in ("segoeuib.ttf", "arialbd.ttf", "Arial Bold.ttf"):  # the last: macOS
         try:
             return ImageFont.truetype(name, size)
         except OSError:

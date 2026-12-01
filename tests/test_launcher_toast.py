@@ -67,10 +67,10 @@ class LauncherTests(unittest.TestCase):
     def test_bad_app_id_falls_back_to_default_browser(self):
         cfg = {"chat_pwa": {"chrome": __file__, "profile": "Default", "app_id": "--evil"}}
         with mock.patch.object(launcher.subprocess, "Popen") as popen, \
-             mock.patch.object(launcher.os, "startfile") as startfile:
+             mock.patch.object(launcher.osutil, "open_in_browser") as browser:
             launcher.open_url(cfg, "https://evil.example/")
         popen.assert_not_called()
-        startfile.assert_called_once_with(launcher.CHAT_HOME)
+        browser.assert_called_once_with(launcher.CHAT_HOME)
 
 
 class ToastXmlTests(unittest.TestCase):
