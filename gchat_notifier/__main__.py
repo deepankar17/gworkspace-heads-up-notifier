@@ -6,7 +6,8 @@ python  -m gchat_notifier --signin        sign in from a terminal
 python  -m gchat_notifier --demo          show sample alerts
 pythonw -m gchat_notifier --settings      settings window (Google client, sign-in, alerts)
 python  -m gchat_notifier --link-client F link a downloaded OAuth client file (checked, then copied)
-python  -m gchat_notifier --setup         register for this user (shortcuts, alert name, link handler)
+python  -m gchat_notifier --setup         register for this user (shortcuts, alert name, link handler;
+                                          macOS: start at login, done by itself on the first start)
 python  -m gchat_notifier --uninstall     undo --setup (--quiet: no questions, --purge: settings too)
 """
 
@@ -17,7 +18,7 @@ import logging
 import os
 import sys
 
-from . import config, launcher, winutil
+from . import config, launcher, osutil
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     config.setup_logging(args.verbose, config.LOG_FILE if tray else config.CLI_LOG_FILE)
     cfg = config.load()  # after logging, so a bad config.json is reported in the log
     log = logging.getLogger("gchat_notifier")
-    winutil.set_dpi_aware()
+    osutil.set_dpi_aware()
 
     if args.open is not None:
         launcher.open_url(cfg, launcher.parse_launch_uri(args.open))
@@ -66,14 +67,19 @@ def main(argv: list[str] | None = None) -> int:
         return run(cfg)
 
     if args.setup:
-        from . import install
+        install = _install_module()
         for line in install.setup(startup=not args.no_startup):
             print(line)
         return 0
 
     if args.uninstall:
-        from . import install
+        install = _install_module()
         return install.run_uninstall(quiet=args.quiet or args.purge, purge=args.purge)
+
+    if args.demo and osutil.MAC:
+        from .popup_mac import demo
+        print(demo())
+        return 0
 
     if args.demo and cfg["popup_position"] == "top-right":
         from .popup import demo
@@ -101,16 +107,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.wait_for:  # restarting to apply settings: let the old copy finish first
-        winutil.wait_for_exit(args.wait_for)
-    instance = winutil.acquire_single_instance()  # held until the process exits
+        osutil.wait_for_exit(args.wait_for)
+    instance = osutil.acquire_single_instance()  # held until the process exits
     if instance is None:
         log.info("already running")
         return 0
+    if osutil.MAC:
+        from . import install_mac
+        if install_mac.first_start():  # start at login, the Chrome Chat app: what an installer would do
+            cfg = config.load()  # with the Chat app it found
+    osutil.prepare_tray(lambda uri: launcher.open_url(cfg, launcher.parse_launch_uri(uri)))
     from .app import App
     log.info("starting")
     App(cfg).run()
     log.info("stopped")
     return 0
+
+
+def _install_module():
+    """install (Windows: registry, shortcuts) or install_mac (login item, Chat app)."""
+    if osutil.MAC:
+        from . import install_mac
+        return install_mac
+    from . import install
+    return install
 
 
 if __name__ == "__main__":

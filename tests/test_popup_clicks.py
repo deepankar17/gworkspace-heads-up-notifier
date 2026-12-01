@@ -6,6 +6,7 @@ only when GCHAT_UI_TESTS=1 (e.g. before a release):
 """
 
 import os
+import sys
 import threading
 import time
 import unittest
@@ -28,6 +29,7 @@ def _find(top, text):
 
 
 @unittest.skipUnless(os.environ.get("GCHAT_UI_TESTS") == "1", "shows real banners; set GCHAT_UI_TESTS=1")
+@unittest.skipUnless(sys.platform == "win32", "the Tk banners of Windows; macOS: test_popup_mac")
 class BannerClickTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
