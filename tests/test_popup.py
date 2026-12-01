@@ -38,6 +38,7 @@ class PopupLayoutTests(unittest.TestCase):
         self.assertEqual(banner_label(Banner("t", "b", "u", "mail:m1", "mail")), "GMAIL")
         self.assertEqual(banner_label(Banner("t", "b", "u", "spaces/A")), "GOOGLE CHAT")
         self.assertEqual(banner_label(Banner("t", "b", "u", "cal:e1", "calendar")), "GOOGLE CALENDAR")
+        self.assertEqual(banner_label(Banner("t", "b", "u", "system", "app")), popup.DISPLAY_NAME.upper())  # its own notices
 
 
 class FocusGuardTests(unittest.TestCase):
@@ -184,6 +185,13 @@ class HeldBannerTests(unittest.TestCase):
                 self.assertEqual(meeting_lead(1000.0 + minutes * 60, 1000.0), text)
         plain = Banner("Hi: there", "", "u")  # not a meeting reminder: left as it is
         self.assertIs(popup.with_current_lead(plain, 0), plain)
+
+    def test_new_icons_reach_the_tk_thread(self):
+        mgr = self.manager()
+        mgr._set_photos = mock.Mock()
+        mgr.set_icons({"chat": "img"})
+        self.tick(mgr, False)
+        mgr._set_photos.assert_called_once_with({"chat": "img"})
 
     def test_a_failing_check_shows_the_banners(self):
         mgr = self.manager(paused=mock.Mock(side_effect=RuntimeError))

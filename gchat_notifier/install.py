@@ -170,11 +170,12 @@ def _remove_app_ids(app_ids: list[str]) -> None:
 
 def setup(startup: bool = True) -> list[str]:
     """Register this copy of the app. Returns what was done, for the caller to report."""
-    from .icons import write_app_icons
+    from .icons import fetch_google_icons, write_app_icons
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     command = winutil.self_command()
     write_app_icons()  # first: the shortcuts point at app.ico
+    fetch_google_icons()  # the banners' Gmail / Calendar / Chat icons (the app retries at start if offline)
     links = shortcut_paths(startup)
     for lnk in links:
         lnk.parent.mkdir(parents=True, exist_ok=True)

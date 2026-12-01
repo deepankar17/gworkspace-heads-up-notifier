@@ -1,9 +1,11 @@
-"""Icons: the app's four-colour bell (tray, shortcuts, alert sender) with an unread badge drawn
-on top, and the Chat / Gmail / Calendar icons used on their banners."""
+"""Icons: the app's four-colour bell (tray, shortcuts, alert sender, the app's own notices) with
+an unread badge drawn on top, and the Chat / Gmail / Calendar icons used on their banners
+(Google's, downloaded once into the settings folder; drawn stand-ins until then)."""
 
 from __future__ import annotations
 
 import functools
+import io
 import logging
 import math
 import os
@@ -11,10 +13,19 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .config import APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, ICON_FILE, MAIL_ICON_FILE
+from .config import (APP_ICO_FILE, CALENDAR_ICON_FILE, CHAT_ICON_FILE, GOOGLE_CHAT_ICON_FILE, ICON_FILE,
+                     MAIL_ICON_FILE, write_atomic)
 from .launcher import chrome_target
 
 log = logging.getLogger(__name__)
+
+# Google's product icons for the banners, fetched once into the settings folder (not shipped).
+GOOGLE_ICONS = {
+    MAIL_ICON_FILE: "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico",
+    CALENDAR_ICON_FILE: "https://www.gstatic.com/images/branding/product/2x/calendar_2020q4_96dp.png",
+    GOOGLE_CHAT_ICON_FILE: "https://www.gstatic.com/images/branding/product/2x/chat_2023q4_96dp.png",
+}
+_MAX_ICON_BYTES = 512 * 1024
 
 SIZE = 64
 _RED = (217, 48, 37, 255)  # unread badge, envelope
@@ -100,21 +111,52 @@ def mail_icon(size: int = SIZE) -> Image.Image:
 
 
 def calendar_icon(size: int = SIZE) -> Image.Image:
-    """The Google Calendar icon (calendar.png next to gmail.ico), else a drawn calendar page."""
+    """The Google Calendar icon (downloaded by fetch_google_icons), else a drawn calendar page."""
     return _load_icon(CALENDAR_ICON_FILE, size) or _calendar_page(size)
 
 
 def chat_icon(cfg: dict, size: int = SIZE) -> Image.Image:
     """The Chat icon for Chat banners: chat.png if you put one there, else the Chrome Chat app's
-    own icon (looked up each start, so it follows Chrome), else a drawn bubble."""
+    own icon (looked up each start, so it follows Chrome), else Google's Chat icon, else a drawn bubble."""
     source = _chrome_app_icon(cfg)
     return (_load_icon(CHAT_ICON_FILE, size) or (_load_icon(source, size) if source else None)
-            or _chat_bubble(size))
+            or _load_icon(GOOGLE_CHAT_ICON_FILE, size) or _chat_bubble(size))
 
 
 def banner_icons(cfg: dict) -> dict:
-    """The icon on each source's banners (the apps' own, not the bell)."""
-    return {"chat": chat_icon(cfg), "mail": mail_icon(), "calendar": calendar_icon()}
+    """The icon on each source's banners: the apps' own, and the bell on the app's own notices."""
+    return {"chat": chat_icon(cfg), "mail": mail_icon(), "calendar": calendar_icon(), "app": app_icon()}
+
+
+def fetch_google_icons(timeout: tuple[float, float] = (3, 5)) -> bool:
+    """Download Google's Gmail, Calendar and Chat icons that are not saved yet. True if any was
+    saved. A failure leaves the drawn stand-ins and the next start tries again; no connection
+    stops at the first file. Only Google's own servers (GOOGLE_ICONS)."""
+    missing = [(path, url) for path, url in GOOGLE_ICONS.items() if not path.exists()]
+    if not missing:
+        return False
+    import requests
+
+    saved = False
+    for path, url in missing:
+        try:
+            response = requests.get(url, timeout=timeout)
+            response.raise_for_status()
+            data = response.content
+            if len(data) > _MAX_ICON_BYTES:
+                log.info("%s not saved: %d bytes is too large for an icon", path.name, len(data))
+                continue
+            with Image.open(io.BytesIO(data)) as img:
+                img.load()  # a whole image, not an error page or a cut-off download
+            write_atomic(path, data)
+            log.info("saved %s", path.name)
+            saved = True
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            log.info("Google's icons not downloaded now (offline?): %s", exc)
+            break  # the others would wait out the same timeout
+        except (requests.RequestException, OSError, ValueError, Image.DecompressionBombError) as exc:
+            log.info("%s not downloaded (drawn icon used): %s", path.name, exc)
+    return saved
 
 
 def _calendar_page(size: int) -> Image.Image:

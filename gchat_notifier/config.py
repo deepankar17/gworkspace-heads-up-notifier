@@ -25,8 +25,10 @@ TOKEN_FILE = APP_DIR / "token.bin"  # DPAPI-encrypted, readable only by this Win
 ICON_FILE = APP_DIR / "icon.png"  # the app's bell: alert sender icon
 APP_ICO_FILE = APP_DIR / "app.ico"  # the bell for shortcuts
 CHAT_ICON_FILE = APP_DIR / "chat.png"  # optional: your own icon for Chat banners (else Chrome's Chat app icon)
-MAIL_ICON_FILE = APP_DIR / "gmail.ico"  # Google's Gmail icon (ssl.gstatic.com); envelope if missing
-CALENDAR_ICON_FILE = APP_DIR / "calendar.png"  # Google Calendar icon (www.gstatic.com); drawn one if missing
+# Google's own product icons, downloaded once by icons.fetch_google_icons(); drawn stand-ins if missing
+GOOGLE_CHAT_ICON_FILE = APP_DIR / "google-chat.png"  # Chat banners when Chrome has no Chat app
+MAIL_ICON_FILE = APP_DIR / "gmail.ico"
+CALENDAR_ICON_FILE = APP_DIR / "calendar.png"
 LOG_FILE = APP_DIR / "gchat-notifier.log"  # the tray process only: it alone rotates this file
 CLI_LOG_FILE = APP_DIR / "gchat-notifier-cli.log"  # every run except the tray (alert clicks, --link-client…)
 

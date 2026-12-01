@@ -27,6 +27,7 @@ import winreg
 from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 
+from .config import DISPLAY_NAME
 from .watcher import clip, meeting_lead
 from .winutil import foreground_window, quiet_now, user32 as _user32, window_thread, work_area
 
@@ -171,8 +172,9 @@ def dark_mode() -> bool:
 
 
 def banner_label(banner: Banner) -> str:
-    """Small header above the title: which app the alert is from."""
-    return {"mail": "GMAIL", "calendar": "GOOGLE CALENDAR"}.get(banner.source, "GOOGLE CHAT")
+    """Small header above the title: which app the alert is from ("app": this app's own notices)."""
+    return {"mail": "GMAIL", "calendar": "GOOGLE CALENDAR", "app": DISPLAY_NAME.upper()}.get(banner.source,
+                                                                                             "GOOGLE CHAT")
 
 
 def _palette(dark: bool) -> dict:
@@ -243,6 +245,11 @@ class PopupManager:
         if not self.failed:
             self._queue.put(("clear_all", None))
 
+    def set_icons(self, icon_images: dict) -> None:
+        """New icons per source (Google's arrived): used by banners from now on."""
+        if not self.failed:
+            self._queue.put(("icons", icon_images))
+
     @property
     def count(self) -> int:
         return len(self._cards) + len(self._waiting)
@@ -263,9 +270,9 @@ class PopupManager:
             # swallow the user's typing, so it may never be activated.
             _no_activate(_user32.GetParent(self.root.winfo_id()) or self.root.winfo_id())
             self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
-            size = int(36 * self.scale)
-            self._photos = {source: ImageTk.PhotoImage(image.resize((size, size)), master=self.root)
-                            for source, image in self._icon_images.items() if image is not None}
+            self._retired_photos: list = []  # replaced icons: banners on screen still show them
+            self._photos = {}
+            self._set_photos(self._icon_images)
             self._palette = _palette(dark_mode())
         except Exception:
             log.exception("popup window system unavailable")
@@ -276,6 +283,16 @@ class PopupManager:
         self.guard_focus()
         self.root.after(100, self._drain)
         self.root.mainloop()
+
+    def _set_photos(self, icon_images: dict) -> None:
+        """Tk thread: PIL icons -> Tk photos. Replaced photos are kept alive (a Tk image deleted
+        while a banner shows it would go blank)."""
+        from PIL import ImageTk
+
+        size = int(36 * self.scale)
+        self._retired_photos += self._photos.values()
+        self._photos = {source: ImageTk.PhotoImage(image.resize((size, size)), master=self.root)
+                        for source, image in icon_images.items() if image is not None}
 
     def guard_focus(self) -> None:
         """Remember the user's window; if a banner window took focus, hand it straight back."""
@@ -308,6 +325,8 @@ class PopupManager:
                     self._clear(lambda b: b.group == arg)
                 elif action == "clear_all":
                     self._clear(lambda b: True)
+                elif action == "icons":
+                    self._set_photos(arg)
         except queue.Empty:
             pass
         except Exception:
