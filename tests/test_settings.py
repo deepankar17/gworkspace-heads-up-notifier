@@ -46,6 +46,36 @@ class ClientFileTests(unittest.TestCase):
                 settings.link_client_file(src, target)
             self.assertEqual(settings.linked_client_id(target), GOOD["installed"]["client_id"])  # kept
 
+    def test_a_different_client_removes_the_old_sign_in(self):
+        other = {"installed": {**GOOD["installed"], "client_id": "456-def.apps.googleusercontent.com"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            src, target, token = Path(tmp) / "download.json", Path(tmp) / "client_secret.json", Path(tmp) / "token.bin"
+            src.write_text(json.dumps(GOOD), encoding="utf-8")
+            settings.link_client_file(src, target)
+            token.write_bytes(b"signed in")
+            self.assertFalse(settings.link_client_file(src, target))  # same client again: sign-in kept
+            self.assertTrue(token.exists())
+            src.write_text('{"web": {}}', encoding="utf-8")
+            with self.assertRaises(ValueError):  # refused file: nothing changes
+                settings.link_client_file(src, target)
+            self.assertTrue(token.exists())
+            src.write_text(json.dumps(other), encoding="utf-8")
+            self.assertTrue(settings.link_client_file(src, target))  # new project: its token is useless now
+            self.assertFalse(token.exists())
+
+    def test_a_stuck_token_does_not_fail_the_link(self):
+        other = {"installed": {**GOOD["installed"], "client_id": "456-def.apps.googleusercontent.com"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            src, target = Path(tmp) / "download.json", Path(tmp) / "client_secret.json"
+            src.write_text(json.dumps(GOOD), encoding="utf-8")
+            settings.link_client_file(src, target)
+            (Path(tmp) / "token.bin").write_bytes(b"signed in")
+            src.write_text(json.dumps(other), encoding="utf-8")
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("in use")), \
+                    self.assertLogs(client_file.log, "WARNING"):
+                self.assertFalse(settings.link_client_file(src, target))  # linked, with a warning
+            self.assertEqual(settings.linked_client_id(target), other["installed"]["client_id"])
+
 
 class LinkClientCommandTests(unittest.TestCase):
     def test_link_client_command_checks_and_copies(self):
