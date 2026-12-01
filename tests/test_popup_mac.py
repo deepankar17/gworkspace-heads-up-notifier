@@ -130,6 +130,21 @@ class MacBannerTests(unittest.TestCase):
         pump(1.6)
         self.assertNotIn(card, self.mgr._cards)
 
+    def test_app_notices_have_the_bell_and_new_icons_reach_new_banners(self):
+        from PIL import Image
+
+        from gchat_notifier import config
+        card = self.show("system", source="app")
+        texts = [v.stringValue() for v in card.view.subviews() if hasattr(v, "stringValue")]
+        self.assertIn(config.DISPLAY_NAME.upper(), texts)
+        self.assertIn("app", self.mgr._photos)
+        before = self.mgr._photos["chat"]
+        self.mgr.set_icons({**{k: Image.new("RGBA", (64, 64), (1, 2, 3, 255)) for k in ("chat", "mail", "calendar")},
+                            "app": Image.new("RGBA", (64, 64))})
+        pump(0.6)
+        self.assertIsNot(self.mgr._photos["chat"], before)
+        self.assertTrue(card.panel.isVisible())  # a banner already up keeps its icon and stays
+
     def test_long_text_grows_the_banner_up_to_three_lines(self):
         short = self.show("short")
         tall = self.show("tall", body="word " * 60)

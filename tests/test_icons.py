@@ -1,8 +1,10 @@
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
 from PIL import Image
 
 from gchat_notifier import icons
@@ -50,20 +52,65 @@ class MailIconTests(unittest.TestCase):
                 self.assertEqual(icons.banner_icons({})["chat"].getpixel((10, 10))[:3], (4, 5, 6))  # Chrome's
                 Image.new("RGBA", (96, 96), (1, 2, 3, 255)).save(override)
                 self.assertEqual(icons.chat_icon({}).getpixel((10, 10))[:3], (1, 2, 3))  # your own wins
-            with mock.patch.object(icons, "CHAT_ICON_FILE", Path(tmp) / "missing.png"):
-                drawn = icons.chat_icon({}, 64)  # no Chrome Chat app either
+            google = Path(tmp) / "google-chat.png"
+            with mock.patch.object(icons, "CHAT_ICON_FILE", Path(tmp) / "missing.png"), \
+                    mock.patch.object(icons, "GOOGLE_CHAT_ICON_FILE", google):
+                drawn = icons.chat_icon({}, 64)  # no Chrome Chat app, nothing downloaded
+                Image.new("RGBA", (96, 96), (7, 8, 9, 255)).save(google)
+                self.assertEqual(icons.chat_icon({}).getpixel((10, 10))[:3], (7, 8, 9))  # Google's Chat icon
             pixel = drawn.getpixel((32, 20))[:3]  # drawn green bubble (resampling may shift a unit)
         self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(pixel, (0, 135, 95))), pixel)
 
-    def test_missing_or_broken_file_falls_back_to_envelope(self):
+    def test_app_notices_show_the_bell(self):
+        with mock.patch.object(icons, "_chrome_app_icon", return_value=None):
+            self.assertEqual(icons.banner_icons({})["app"].tobytes(), icons.app_icon().tobytes())
+
+
+class FetchGoogleIconsTests(unittest.TestCase):
+    @staticmethod
+    def png_bytes():
+        out = io.BytesIO()
+        Image.new("RGBA", (8, 8), (1, 2, 3, 255)).save(out, format="PNG")
+        return out.getvalue()
+
+    @staticmethod
+    def ok(content):
+        return mock.Mock(content=content)  # raise_for_status() does nothing
+
+    def fetch(self, tmp, *responses):
+        """Run the download for a.png and b.png with these responses (or exceptions), in order."""
+        files = {Path(tmp) / name: f"https://www.gstatic.com/{name}" for name in ("a.png", "b.png")}
+        get = mock.Mock(side_effect=list(responses))
+        with mock.patch.object(icons, "GOOGLE_ICONS", files), mock.patch("requests.get", get):
+            return icons.fetch_google_icons(), get
+
+    def test_saves_real_images_and_skips_error_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
-            broken = Path(tmp) / "gmail.ico"
-            broken.write_bytes(b"not an icon")
-            for path in (Path(tmp) / "missing.ico", broken):
-                with self.subTest(path=path.name), mock.patch.object(icons, "MAIL_ICON_FILE", path):
-                    img = icons.mail_icon(64)
-                    self.assertEqual(img.size, (64, 64))
-                    self.assertEqual(img.getpixel((32, 10))[:3], (217, 48, 37))  # red envelope background
+            saved, _ = self.fetch(tmp, self.ok(self.png_bytes()), self.ok(b"<html>not found</html>"))
+            self.assertTrue(saved)
+            self.assertTrue((Path(tmp) / "a.png").exists())
+            self.assertFalse((Path(tmp) / "b.png").exists())  # drawn icon stays; tried again next start
+
+    def test_nothing_fetched_when_saved_already(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a.png", "b.png"):
+                (Path(tmp) / name).write_bytes(self.png_bytes())
+            saved, get = self.fetch(tmp)
+            self.assertFalse(saved)
+            get.assert_not_called()
+
+    def test_too_large_or_cut_off_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            big = self.png_bytes() + b"\0" * (icons._MAX_ICON_BYTES + 1)
+            saved, _ = self.fetch(tmp, self.ok(big), self.ok(self.png_bytes()[:40]))
+            self.assertFalse(saved)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_offline_stops_at_the_first_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved, get = self.fetch(tmp, requests.ConnectionError("offline"))
+            self.assertFalse(saved)
+            self.assertEqual(get.call_count, 1)  # b.png would wait out the same timeout
 
 
 if __name__ == "__main__":

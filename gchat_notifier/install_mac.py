@@ -87,7 +87,10 @@ def _write_agent(command: list[str]) -> None:
 
 def setup(startup: bool = True) -> list[str]:
     """Set up this copy of the app. Returns what was done, for the caller to report."""
+    from .icons import fetch_google_icons
+
     APP_DIR.mkdir(parents=True, exist_ok=True)
+    fetch_google_icons()  # the banners' Gmail / Calendar / Chat icons (the app retries at start if offline)
     chrome = find_chrome()
     pwa = find_chat_app(chrome) if chrome else None
     if pwa:

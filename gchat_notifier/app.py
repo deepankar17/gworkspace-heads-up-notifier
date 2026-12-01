@@ -171,7 +171,7 @@ class App:
         """A banner that comes back (snoozed, or held while you presented) waits while alerts are
         paused, as new ones are dropped then; calendar ones and the app's own notices (sign in
         again) never wait."""
-        return self._paused() and banner.source != "calendar" and banner.group != "system"
+        return self._paused() and banner.source not in ("calendar", "app")
 
     def _pause(self):
         self.paused_until = time.time() + 3600
@@ -336,8 +336,7 @@ class App:
         self._set("signin", reason)
         if not self._signin_notified and (self.toaster or self.popups):
             self._signin_notified = True
-            self._toast(DISPLAY_NAME, f"{reason}. {osutil.TRAY_HINT} and choose {menu_item}",
-                        launcher.CHAT_HOME, "system", "signin")
+            self._notice(reason, f"{osutil.TRAY_HINT} and choose {menu_item}", "signin")
 
     # ---------------------------------------------------------------- worker
 
@@ -347,6 +346,12 @@ class App:
     def _setup(self, icon) -> None:
         icon.visible = True
         threading.Thread(target=self._worker, name="poller", daemon=True).start()
+        if self.popups:  # off the start-up path: banners use drawn icons until Google's arrive
+            threading.Thread(target=self._fetch_icons, name="icons", daemon=True).start()
+
+    def _fetch_icons(self) -> None:
+        if icons.fetch_google_icons() and self.popups:
+            self.popups.set_icons(icons.banner_icons(self.cfg))
 
     def _sleep(self, seconds: float) -> None:
         self.wake.wait(seconds)
@@ -597,10 +602,15 @@ class App:
             self._toast(alert.title, alert.body, alert.url, alert.group, alert.message, alert.source,
                         alert.kind, alert.starts_at)
         if hidden:
-            self._toast(DISPLAY_NAME, f"{hidden} more new alert{'s' if hidden > 1 else ''}",
-                        launcher.CHAT_HOME, "system", f"more-{time.time()}")
+            self._notice(f"{hidden} more new alert{'s' if hidden > 1 else ''}", "Open Google Chat to see them",
+                         f"more-{time.time()}")
 
-    def _toast(self, title: str, body: str, url: str, group: str, tag: str, source: str = "chat",
+    def _notice(self, title: str, body: str, tag: str) -> None:
+        """The app's own notice (set-up, sign in, "N more"): its bell and name, never a Chat look.
+        The banner's header already names the app, so the title says what is needed."""
+        self._toast(title, body, launcher.CHAT_HOME, "system", tag, "app")
+
+    def _toast(self, title: str, body: str, url: str, group: str, tag: str, source: str,
                kind: str = "", starts_at: float = 0) -> None:
         # Top-right banner when enabled; the Windows toast then only files it silently in
         # the notification centre as history (also when the banner is held back while you

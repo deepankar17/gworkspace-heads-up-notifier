@@ -138,9 +138,11 @@ class InstallMacTests(unittest.TestCase):
             with mock.patch.object(install_mac, "AGENT", agent), mock.patch.object(install_mac, "SETUP_MARK", mark), \
                     mock.patch.object(install_mac, "APP_DIR", Path(tmp)), \
                     mock.patch.object(install_mac, "find_chrome", return_value=None), \
+                    mock.patch("gchat_notifier.icons.fetch_google_icons", return_value=False) as fetch, \
                     mock.patch.object(install_mac.macutil, "self_command", return_value=["/A/X.app/Contents/MacOS/X"]):
                 install_mac.first_start()
                 self.assertTrue(mark.exists())
+                fetch.assert_called_once()  # Google's banner icons, as the Windows installer does
                 self.assertEqual(plistlib.loads(agent.read_bytes())["ProgramArguments"], ["/A/X.app/Contents/MacOS/X"])
                 with mock.patch.object(install_mac.macutil, "self_command", return_value=["/B/X.app/Contents/MacOS/X"]):
                     install_mac.first_start()

@@ -211,8 +211,7 @@ class MacPopupManager(PopupManager):
             ak = _appkit()
             ak.NSApplication.sharedApplication()  # windows need the app object
             self._palette = _palette(macutil.dark_mode())
-            self._photos = {source: _ns_image(image, ICON)
-                            for source, image in self._icon_images.items() if image is not None}
+            self._set_photos(self._icon_images)
         except Exception:
             log.exception("banner windows unavailable")
             self.failed = True
@@ -223,6 +222,11 @@ class MacPopupManager(PopupManager):
 
     def _after(self, ms: int, fn):
         return _after(ms, fn)
+
+    def _set_photos(self, icon_images: dict) -> None:
+        """PIL icons -> NSImages (the bell for the app's own notices too). Banners on screen keep
+        the image they show: their image views hold on to it."""
+        self._photos = {source: _ns_image(image, ICON) for source, image in icon_images.items() if image is not None}
 
     def _card(self, banner: Banner) -> "_MacCard":
         return _MacCard(self, banner)

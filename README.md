@@ -413,9 +413,11 @@ every kind until you save Settings.
   meeting started.
 - Windows notifications are sent under the app id `GWorkspace.HeadsUpNotifier`; a click runs the
   registered `gchat-notifier:` link, which only ever opens Google Chat, Gmail, Calendar or Meet.
-- Banner icons: Chat uses your Chrome Chat app's own icon (put your own `chat.png` in the
-  settings folder to override it); Gmail and Calendar use Google's icons, saved once next to the
-  settings. The app's own icon is a four-colour bell drawn by the app.
+- Banner icons: Gmail and Calendar banners use Google's icons, downloaded once from Google
+  (gstatic.com) into the settings folder at install or start. Chat banners use, in order: your
+  own `chat.png` in the settings folder, your Chrome Chat app's icon, Google's Chat icon (also
+  downloaded once). Until a download works, simple drawn icons stand in. The app's own notices
+  (set-up, sign-in) show its four-colour bell and its name.
 
 </details>
 

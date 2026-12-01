@@ -259,8 +259,7 @@ class AppTests(unittest.TestCase):
     def test_flood_shows_last_four_plus_summary(self):
         self.run_poll(FakeWatcher(PollResult(alerts=[alert(i) for i in range(7)])))
         titles = [c.args[0] for c in self.app.toaster.show.call_args_list]
-        self.assertEqual(titles, ["T3", "T4", "T5", "T6", app_mod.DISPLAY_NAME])
-        self.assertIn("3 more", self.app.toaster.show.call_args_list[-1].args[1])
+        self.assertEqual(titles, ["T3", "T4", "T5", "T6", "3 more new alerts"])
 
     def test_paused_or_chat_focused_means_no_toasts(self):
         self.app._pause()
@@ -273,7 +272,7 @@ class AppTests(unittest.TestCase):
 
     def test_pause_holds_chat_and_mail_banners_not_calendar(self):
         chat, mail, cal = (mock.Mock(source=s, group="g") for s in ("chat", "mail", "calendar"))
-        notice = mock.Mock(source="chat", group="system")  # "sign in again" must not wait an hour
+        notice = mock.Mock(source="app", group="system")  # "sign in again" must not wait an hour
         self.assertFalse(any(self.app._holds_banner(b) for b in (chat, mail, cal, notice)))
         self.app._pause()
         self.assertEqual([self.app._holds_banner(b) for b in (chat, mail, cal, notice)], [True, True, False, False])
@@ -374,6 +373,11 @@ class AppTests(unittest.TestCase):
         self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
         self.assertEqual(self.app.state, "signin")
         self.assertEqual(self.app.toaster.show.call_count, 1)
+
+    def test_own_notices_are_the_apps_not_chat(self):
+        self.app.popups = mock.Mock(count=0)
+        self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
+        self.assertEqual(self.app.popups.show.call_args.args[4], "app")  # the bell and the app's name
 
     def test_calendar_alerts_join_and_replace_by_clearing_first(self):
         reminder = Alert(source="calendar", group="cal:e1", title="Starting now: Standup", body="10:00",
