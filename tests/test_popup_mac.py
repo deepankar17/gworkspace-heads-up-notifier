@@ -39,15 +39,17 @@ class MacBannerTests(unittest.TestCase):
         cls.popup_mac = popup_mac
         cls.app = NSApplication.sharedApplication()
         cls.app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
-        cls.opened = []
+        cls.opened, cls.parked = [], []
         cls.mgr = popup_mac.MacPopupManager(on_click=cls.opened.append, sound=False,
-                                            icon_images=icons.banner_icons(config.load()))
+                                            icon_images=icons.banner_icons(config.load()),
+                                            on_park=cls.parked.append)
         assert not cls.mgr.failed
 
     def tearDown(self):
         self.mgr.clear_all()
         pump(0.4)
         self.opened.clear()
+        self.parked.clear()
 
     def show(self, group, source="chat", seconds=0, body="B"):
         self.mgr.show("Title", body, URL, group, source, seconds=seconds)
@@ -107,6 +109,15 @@ class MacBannerTests(unittest.TestCase):
         pump(0.8)  # the next tick shows it again
         self.assertEqual([c.banner.group for c in self.mgr._cards][:1], ["snooze"])
 
+    def test_park_takes_the_banner_away_without_opening_it(self):
+        card = self.show("park")
+        self.assertEqual(len(card.foot_targets), 2)  # Snooze · Park
+        card.clicked_at(*centre(card.foot_targets[1][0]))  # "Park"
+        pump(0.3)
+        self.assertEqual(self.opened, [])
+        self.assertNotIn(card, self.mgr._cards)
+        self.assertEqual([b.group for b in self.parked], ["park"])
+
     def test_stack_of_four_and_a_more_bar(self):
         for i in range(6):
             self.mgr.show(f"T{i}", "B", URL, f"g{i}")
@@ -135,6 +146,7 @@ class MacBannerTests(unittest.TestCase):
 
         from gchat_notifier import config
         card = self.show("system", source="app")
+        self.assertEqual(len(card.foot_targets), 1)  # Snooze only: the app's own notices are not parked
         texts = [v.stringValue() for v in card.view.subviews() if hasattr(v, "stringValue")]
         self.assertIn(config.DISPLAY_NAME.upper(), texts)
         self.assertIn("app", self.mgr._photos)
