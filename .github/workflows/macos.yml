@@ -54,11 +54,11 @@ jobs:
           GCN_KEYCHAIN_TEST: "1"
         run: .venv/bin/python -m unittest tests.test_popup_mac tests.test_macos -v
 
-      - name: Settings window (Tk) on a real Mac
+      - name: Settings and Parked windows (Tk) on a real Mac
         env:
           GCHAT_UI_TESTS: "1"
         # a process of its own: Tk needs to create the app object that the AppKit tests above make
-        run: .venv/bin/python -m unittest tests.test_settings -v
+        run: .venv/bin/python -m unittest tests.test_settings tests.test_parked -v
 
       - name: Build the app
         run: bash packaging/build_mac.sh
