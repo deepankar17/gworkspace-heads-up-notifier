@@ -113,6 +113,17 @@ class HeldBannerTests(unittest.TestCase):
         mgr.show(banner.title, banner.body, banner.url, banner.group, banner.source,
                  while_presenting=banner.while_presenting)
 
+    def test_click_runs_the_banners_own_action_instead_of_opening_it(self):
+        mgr = self.manager()
+        mgr._on_click, mgr._clear = mock.Mock(), mock.Mock()
+        sign_in = mock.Mock()
+        mgr._clicked(mock.Mock(banner=Banner("Google sign-in expired", "", "u", "signin", "app", action=sign_in)))
+        sign_in.assert_called_once_with()
+        mgr._on_click.assert_not_called()
+        mgr._clear.assert_called_once()  # and it goes, like any clicked banner
+        mgr._clicked(mock.Mock(banner=self.chat))
+        mgr._on_click.assert_called_once_with("u")
+
     def test_show_queues_every_banner_with_its_settings(self):
         mgr = self.manager()
         mgr._queue = mock.Mock()

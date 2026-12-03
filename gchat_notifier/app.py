@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 MAX_BACKOFF = 300.0
 RESTART_KEYS = ("popup_position",)  # banner thread built at start: a change restarts the app
 SIGNIN_RECHECK = 60.0  # while waiting for a sign-in (Settings may finish it at any time)
+SIGNIN_REMIND = 3600.0  # still signed out: the "sign in again" banner comes back this often
+SIGNIN_GROUP = "signin"  # the sign-in banner's group: cleared once connected again
 OFFLINE_MAX_BACKOFF = 60.0  # resume quickly once the network is back
 MAX_TOASTS_PER_POLL = 4  # only for Windows toasts; banners stack and keep everything
 # The Chat window's title never names the open conversation, so "Chat is in front" cannot tell
@@ -85,7 +87,9 @@ class App:
         # The Chat watcher kept across a reconnect to the same account, so messages that
         # arrive while signed out or offline still alert (a fresh watcher's first poll is silent).
         self._parked_chat: Watcher | None = None
-        self._signin_notified = False
+        self._next_signin_notice = 0.0  # when "sign in again" may show (again); 0: none shown yet
+        self._signed_out = False  # signed out on purpose: no "sign in again" notices
+        self._signing_out: threading.Thread | None = None  # removing and revoking the token
         self._held: list[tuple[float, float, Alert]] = []  # Chat alerts held back: (check at, held since, alert)
         self._files = self._settings_files()  # what Settings may change, seen at start
         self._settings_offered = False  # opened Settings once on a first run (no client file)
@@ -221,7 +225,8 @@ class App:
         osutil.run_on_ui(self.icon.stop)
 
     def _sign_out(self):
-        threading.Thread(target=auth.sign_out, name="sign-out", daemon=True).start()  # revoke off the tray thread
+        self._signing_out = threading.Thread(target=auth.sign_out, name="sign-out", daemon=True)
+        self._signing_out.start()  # revoke off the tray thread
         self.watcher = None  # the worker drops any poll that was in flight with the old session
         self._parked_chat = None  # the next account starts fresh
         for source in self.sources.values():
@@ -231,7 +236,7 @@ class App:
         self._held = []
         if self.popups:
             self.popups.clear_all()  # banners belong to the account that just signed out
-        self._signin_notified = True  # the user did this on purpose; no "sign in needed" alert
+        self._signed_out = True  # the user did this on purpose; no "sign in needed" alert
         self._set("signin", f"Signed out – {osutil.TRAY_CLICK} → Sign in")
         self.wake.set()
 
@@ -284,7 +289,7 @@ class App:
     # ---------------------------------------------------------------- settings
 
     def _on_signed_in(self) -> None:
-        self._signin_notified = False
+        self._signed_out = False
         self._park()  # reconnect with the new token (and any newly granted access)
         self._set("starting", "Signed in, connecting…")
         self.wake.set()
@@ -371,12 +376,34 @@ class App:
                 source.parked = (source.watcher, source.account)
         self.watcher = None
 
-    def _need_sign_in(self, reason: str, menu_item: str = "Sign in…") -> None:
+    def _need_sign_in(self, reason: str, settings: bool = False) -> None:
+        """Stop polling and say so: a banner at once, then every hour until signed in again
+        (closed, missed or held back while you presented, it is not the last word). A click on
+        it starts the sign-in (or opens Settings when no client file is linked yet)."""
         self._park()
+        if self._signin_lock.locked():
+            return  # the sign-in page is open in Chrome: its status stays, no banner to sign in
         self._set("signin", reason)
-        if not self._signin_notified and (self.toaster or self.popups):
-            self._signin_notified = True
-            self._notice(reason, f"{osutil.TRAY_HINT} and choose {menu_item}", "signin")
+        now = time.time()
+        if self._signed_out or now < self._next_signin_notice:
+            return  # signed out on purpose, or said within the hour
+        self._next_signin_notice = now + SIGNIN_REMIND
+        log.warning("sign-in needed: %s", reason)
+        if not (self.toaster or self.popups):
+            return
+        action, menu_item, do = ((self._open_settings, "Settings…", "open Settings") if settings
+                                 else (self._start_sign_in, "Sign in…", "sign in again"))
+        # A Windows toast's click can only open a page: it says where to go instead.
+        body = f"Click here to {do}" if self.popups else f"{osutil.TRAY_HINT} and choose {menu_item}"
+        self._clear_group(SIGNIN_GROUP)  # the reminder replaces the last one, never a second
+        self._notice(reason, body, "signin", group=SIGNIN_GROUP, action=action)
+
+    def _clear_group(self, group: str) -> None:
+        """Take a group's banners and Windows notifications away (read elsewhere, or no longer true)."""
+        if self.toaster:
+            self.toaster.clear_group(group)
+        if self.popups:
+            self.popups.clear_group(group)
 
     # ---------------------------------------------------------------- worker
 
@@ -432,10 +459,12 @@ class App:
             return MAX_BACKOFF
 
     def _connect(self) -> bool:
+        if self._signing_out is not None and self._signing_out.is_alive():
+            return False  # the token being removed must not sign us straight back in
         creds = auth.load_credentials()
         if creds is None:
             if not CLIENT_SECRET_FILE.exists():  # first run: nothing linked yet
-                self._need_sign_in("Link your Google Cloud client in Settings", "Settings…")
+                self._need_sign_in("Link your Google Cloud client in Settings", settings=True)
                 if not self._settings_offered:
                     self._settings_offered = True
                     self._open_settings()
@@ -497,7 +526,10 @@ class App:
             else:
                 source.watcher = factories[key]()
             source.account = email
-        self._signin_notified = False  # a later expiry gets its own alert again
+        self._signed_out = False  # signed in again, also from Settings: a later expiry alerts
+        if self._next_signin_notice:  # signed in again (Settings or the tray menu): no longer true
+            self._next_signin_notice = 0.0  # a later expiry gets its own alert at once
+            self._clear_group(SIGNIN_GROUP)
         self._set("starting", "Connected, reading spaces…")
         return True
 
@@ -537,10 +569,7 @@ class App:
             cleared = set(result.cleared)
             self._held = [h for h in self._held if h[2].group not in cleared]
         for group in result.cleared:
-            if self.toaster:
-                self.toaster.clear_group(group)
-            if self.popups:
-                self.popups.clear_group(group)
+            self._clear_group(group)
         # Chat or email read elsewhere: parked ones are marked read. A meeting ending or moving
         # clears its reminder too, but that is not reading it.
         read = [g for g in result.cleared if not g.startswith(CALENDAR_GROUP)]
@@ -653,13 +682,14 @@ class App:
             self._notice(f"{hidden} more new alert{'s' if hidden > 1 else ''}", "Open Google Chat to see them",
                          f"more-{time.time()}")
 
-    def _notice(self, title: str, body: str, tag: str) -> None:
+    def _notice(self, title: str, body: str, tag: str, group: str = "system", action=None) -> None:
         """The app's own notice (set-up, sign in, "N more"): its bell and name, never a Chat look.
-        The banner's header already names the app, so the title says what is needed."""
-        self._toast(title, body, launcher.CHAT_HOME, "system", tag, "app")
+        The banner's header already names the app, so the title says what is needed. A click on
+        the banner runs action() when given (sign in, Settings), else opens Google Chat."""
+        self._toast(title, body, launcher.CHAT_HOME, group, tag, "app", action=action)
 
     def _toast(self, title: str, body: str, url: str, group: str, tag: str, source: str,
-               kind: str = "", starts_at: float = 0) -> None:
+               kind: str = "", starts_at: float = 0, action=None) -> None:
         # Top-right banner when enabled; the Windows toast then only files it silently in
         # the notification centre as history (also when the banner is held back while you
         # present). Without banners it is the normal Windows pop-up. kind picks the per-kind
@@ -668,7 +698,7 @@ class App:
             self.popups.show(title, body, url, group, source,
                              seconds=self.cfg["banner_seconds"].get(kind, 0),
                              while_presenting=self.cfg["show_while_presenting"].get(kind, False),
-                             starts_at=starts_at)
+                             starts_at=starts_at, action=action)
         if not self.toaster:
             return
         popup = self.popups is None
