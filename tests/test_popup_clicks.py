@@ -14,7 +14,7 @@ import unittest
 from gchat_notifier import config, icons, popup
 
 
-OWN_CLICK = {"✕", "Snooze"}  # parts that handle their own click instead of opening
+OWN_CLICK = {"✕", "Snooze", "Park"}  # parts that handle their own click instead of opening
 
 
 def _walk(widget):
@@ -33,8 +33,8 @@ def _find(top, text):
 class BannerClickTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.opened = []
-        cls.mgr = popup.PopupManager(on_click=cls.opened.append, sound=False,
+        cls.opened, cls.parked = [], []
+        cls.mgr = popup.PopupManager(on_click=cls.opened.append, sound=False, on_park=cls.parked.append,
                                      icon_images=icons.banner_icons(config.load()))  # real icons: real widths
 
     def run_in_tk(self, fn, settle=0.0):
@@ -101,6 +101,18 @@ class BannerClickTests(unittest.TestCase):
         self.run_in_tk(lambda: [self.mgr._snoozed.add(b, 0) for b in self.mgr._snoozed.pop_due(float("inf"))])
         time.sleep(0.8)  # the next tick shows it again
         self.assertEqual([c.banner.group for c in self.mgr._cards][:1], ["snooze"])
+        self.clear()
+
+    def test_park_takes_the_banner_away_without_opening_it(self):
+        self.opened.clear()
+        self.parked.clear()
+        card = self.show("park")
+        self.click(self.label(card, "Park"))
+        self.assertEqual(self.opened, [])
+        self.assertNotIn(card, self.mgr._cards)
+        self.assertEqual([b.group for b in self.parked], ["park"])
+        app_notice = self.show("system", source="app")  # the app's own notices: Snooze only
+        self.assertRaises(StopIteration, self.label, app_notice, "Park")
         self.clear()
 
     def test_nothing_on_any_banner_is_cut_off(self):
