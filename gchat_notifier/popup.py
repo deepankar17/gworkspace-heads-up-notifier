@@ -25,6 +25,7 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from .config import DISPLAY_NAME
@@ -73,6 +74,8 @@ class Banner:
     seconds: float = 0  # 0: stays until you act; else closes itself after this many seconds
     while_presenting: bool = False  # shown even while you present / share the screen
     starts_at: float = 0  # meeting reminders: start time, so the title is right when it shows late
+    # The app's own notices: what a click does instead of opening url (sign in again, Settings).
+    action: Callable[[], None] | None = field(default=None, compare=False)
 
 
 # ------------------------------------------------------------------ helpers
@@ -244,13 +247,15 @@ class PopupManager:
     # -------------------------------------------------------------- public (any thread)
 
     def show(self, title: str, body: str, url: str, group: str = "", source: str = "chat",
-             seconds: float = 0, while_presenting: bool = False, starts_at: float = 0) -> bool:
+             seconds: float = 0, while_presenting: bool = False, starts_at: float = 0,
+             action: Callable[[], None] | None = None) -> bool:
         """Queue a banner. False if banners are broken. seconds > 0: it closes itself after that
         long. While you present it waits for you to stop, unless while_presenting."""
         if self.failed:
             return False
         self._queue.put(("show", Banner(title, body, url, group, source, seconds=seconds,
-                                        while_presenting=while_presenting, starts_at=starts_at)))
+                                        while_presenting=while_presenting, starts_at=starts_at,
+                                        action=action)))
         return True
 
     def configure(self, sound: bool) -> None:
@@ -438,7 +443,11 @@ class PopupManager:
 
     def _clicked(self, card: "_Card") -> None:
         try:
-            self._on_click(card.banner.url)
+            banner = card.banner
+            if banner.action is not None:
+                banner.action()
+            else:
+                self._on_click(banner.url)
         except Exception:
             log.exception("open from banner failed")
         group = card.banner.group

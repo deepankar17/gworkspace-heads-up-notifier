@@ -189,7 +189,7 @@ class AppTests(unittest.TestCase):
         self.run_poll(FakeWatcher(PollResult(alerts=[alert(1)])))
         self.app.popups.show.assert_called_once_with("T1", "B1", "https://chat.google.com/room/A",
                                                      "spaces/A", "chat", seconds=0, while_presenting=False,
-                                                     starts_at=0)
+                                                     starts_at=0, action=None)
         kwargs = self.app.toaster.show.call_args.kwargs
         self.assertEqual((kwargs["popup"], kwargs["sound"]), (False, False))
 
@@ -206,6 +206,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(sent["In 10 min: Standup"].pop("starts_at"), 1000.0)  # the title can be refreshed
         for kw in sent.values():
             kw.pop("starts_at", None)
+            self.assertIsNone(kw.pop("action"))  # alerts open their page; only the app's notices act
         self.assertEqual(sent["Dee"], {"seconds": 0, "while_presenting": False})  # DMs stay
         self.assertEqual(sent["T2"], {"seconds": 20, "while_presenting": False})  # spaces close after 20 s
         self.assertEqual(sent["Priya"], {"seconds": 8, "while_presenting": False})
@@ -368,10 +369,91 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.app.state, "signin")
         self.assertIsNone(self.app.watcher)
 
-    def test_expired_sign_in_asks_once(self):
-        self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
-        self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
+    def expire(self, t=1000.0):
+        with self.at(t):
+            self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
+
+    def reconnect(self):
+        self.app._parked_chat = None  # the fake watcher kept for a reconnect has no account
+        self.connect([])
+
+    def banner(self):
+        """The last banner shown: (title, body, url, group, source) and its click action."""
+        call = self.app.popups.show.call_args
+        return call.args[:5], call.kwargs["action"]
+
+    def test_expired_sign_in_asks_once_an_hour(self):
+        self.expire(1000.0)
+        self.expire(1060.0)  # the next check a minute later: not again
         self.assertEqual(self.app.state, "signin")
+        self.assertEqual(self.app.toaster.show.call_count, 1)
+        title, body, uri = self.app.toaster.show.call_args.args[:3]
+        self.assertEqual(title, "Google sign-in expired")
+        self.assertIn("Sign in…", body)  # a toast's click can only open a page: it says where to go
+        self.assertEqual(uri, app_mod.launcher.build_launch_uri(app_mod.launcher.CHAT_HOME))
+        self.expire(1000.0 + app_mod.SIGNIN_REMIND - 1)
+        self.assertEqual(self.app.toaster.show.call_count, 1)
+        self.app.toaster.clear_group.reset_mock()
+        self.expire(1000.0 + app_mod.SIGNIN_REMIND)  # missed or closed: it comes back
+        self.assertEqual(self.app.toaster.show.call_count, 2)
+        self.app.toaster.clear_group.assert_called_with(app_mod.SIGNIN_GROUP)  # replaces the last one
+
+    def test_signing_in_again_takes_it_away_and_a_later_expiry_tells_you_at_once(self):
+        self.reconnect()
+        self.app.toaster.clear_group.assert_not_called()  # nothing to take away: no extra Windows call
+        self.expire(1000.0)
+        self.app.toaster.clear_group.reset_mock()
+        self.reconnect()
+        self.app.toaster.clear_group.assert_called_once_with(app_mod.SIGNIN_GROUP)
+        self.expire(1060.0)
+        self.assertEqual(self.app.toaster.show.call_count, 2)
+
+    def test_click_on_the_sign_in_banner_signs_in(self):
+        self.app.popups = mock.Mock(count=0)
+        with self.assertLogs(app_mod.log, "WARNING") as logged:
+            self.expire()
+        self.assertIn("sign-in needed: Google sign-in expired", logged.output[0])
+        (_title, body, url, group, source), action = self.banner()
+        self.assertEqual((body, url, group, source),
+                         ("Click here to sign in again", app_mod.launcher.CHAT_HOME, app_mod.SIGNIN_GROUP, "app"))
+        self.assertEqual(action, self.app._start_sign_in)
+
+    def test_no_client_file_banner_opens_settings(self):
+        self.app.popups = mock.Mock(count=0)
+        self.app._settings_offered = True  # Settings already opened once on this first run
+        with mock.patch.object(app_mod.auth, "load_credentials", return_value=None),              mock.patch.object(app_mod, "CLIENT_SECRET_FILE", Path(tempfile.gettempdir()) / "no-such-client.json"):
+            self.assertFalse(self.app._connect())
+        (_title, body, *_), action = self.banner()
+        self.assertEqual((body, action), ("Click here to open Settings", self.app._open_settings))
+
+    def test_without_banners_or_toasts_it_is_still_logged_once_an_hour(self):
+        self.app.toaster = None
+        with self.assertLogs(app_mod.log, "WARNING"):
+            self.expire(1000.0)
+        with self.assertNoLogs(app_mod.log, "WARNING"):
+            self.expire(1060.0)
+
+    def test_sign_out_in_progress_does_not_sign_straight_back_in(self):
+        removed = app_mod.threading.Event()
+        with mock.patch.object(app_mod.auth, "sign_out", side_effect=lambda: removed.wait(5)), \
+             mock.patch.object(app_mod.auth, "load_credentials") as load:
+            self.app._sign_out()  # the token is still on disk while it is revoked
+            self.assertFalse(self.app._connect())
+            load.assert_not_called()
+            removed.set()
+            self.app._signing_out.join(5)
+
+    def test_no_reminder_while_signing_in_or_after_signing_out(self):
+        self.app._set("signin", "Waiting for sign-in in Chrome…")
+        with self.app._signin_lock:  # the sign-in page is open in Chrome
+            self.expire(1000.0)
+        self.assertEqual(self.app.status, "Waiting for sign-in in Chrome…")  # not "expired" meanwhile
+        self.app.toaster.show.assert_not_called()
+        self.app._sign_out()  # on purpose: not "expired"
+        self.expire(1000.0 + 10 * app_mod.SIGNIN_REMIND)
+        self.app.toaster.show.assert_not_called()
+        self.reconnect()  # signed in again, here or in Settings: a later expiry alerts again
+        self.expire(1000.0 + 11 * app_mod.SIGNIN_REMIND)
         self.assertEqual(self.app.toaster.show.call_count, 1)
 
     def test_own_notices_are_the_apps_not_chat(self):
@@ -584,7 +666,7 @@ class AppTests(unittest.TestCase):
             self.assertTrue(self.app._connect())
         self.assertIs(self.app.watcher, old)
         self.assertIs(old.c, fake)
-        self.assertFalse(self.app._signin_notified)  # a later expiry alerts again
+        self.assertEqual(self.app._next_signin_notice, 0.0)  # a later expiry alerts again
 
     def test_rate_limit_backs_off_and_honours_retry_after(self):
         delay = self.run_poll(FakeWatcher(error=ApiError(429, "RESOURCE_EXHAUSTED", retry_after=90)))

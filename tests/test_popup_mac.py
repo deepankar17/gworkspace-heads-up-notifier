@@ -118,6 +118,19 @@ class MacBannerTests(unittest.TestCase):
         self.assertNotIn(card, self.mgr._cards)
         self.assertEqual([b.group for b in self.parked], ["park"])
 
+    def test_sign_in_notice_click_signs_in_instead_of_opening_a_page(self):
+        from unittest import mock
+        sign_in = mock.Mock()
+        self.mgr.show("Google sign-in expired", "Click here to sign in again", URL, "signin", "app",
+                      action=sign_in)
+        pump(0.8)
+        card = self.mgr._cards[0]
+        card.clicked_at(self.popup_mac.BASE_W / 2, 32)  # the title
+        pump(0.3)
+        sign_in.assert_called_once_with()
+        self.assertEqual(self.opened, [])
+        self.assertNotIn(card, self.mgr._cards)
+
     def test_stack_of_four_and_a_more_bar(self):
         for i in range(6):
             self.mgr.show(f"T{i}", "B", URL, f"g{i}")

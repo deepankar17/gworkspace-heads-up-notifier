@@ -359,6 +359,11 @@ when you have one, otherwise your default browser.
 **Is there a Mac version?**
 Yes, new and less tried than the Windows one: see [macOS](#macos).
 
+**What if my Google sign-in expires?**
+Alerts stop and the tray icon turns grey. A banner says **Google sign-in expired**: click it
+and your browser opens Google's sign-in again. Missed or closed it? It comes back every hour
+until you sign in. After **Sign out** in the tray menu it stays quiet, because you meant it.
+
 **Where are my settings?**
 `%LOCALAPPDATA%\gchat-notifier` (`config.json`, the log, the encrypted sign-in). Open it from
 the tray menu: **Open settings folder**.
