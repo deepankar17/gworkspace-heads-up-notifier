@@ -187,8 +187,9 @@ def _palette(dark: bool) -> dict:
 class PopupManager:
     """Owns a Tk thread; show() and clear_group() may be called from any thread."""
 
-    def __init__(self, on_click, sound: bool = True, icon_images: dict | None = None, hold=None):
+    def __init__(self, on_click, sound: bool = True, icon_images: dict | None = None, hold=None, on_park=None):
         self._on_click = on_click
+        self._on_park = on_park  # on_park(banner): keep it in the Parked list; None: no Park link
         # hold(banner): True while a banner must wait (alerts paused); asked in the Tk thread
         self._hold = hold or (lambda banner: False)
         self.configure(sound)
@@ -420,6 +421,21 @@ class PopupManager:
         log.info("banner snoozed for %s min", minutes)
         card.close()
 
+    def can_park(self, banner: Banner) -> bool:
+        """Park is offered on alerts, not on the app's own notices (set-up, sign-in)."""
+        return self._on_park is not None and banner.source != "app"
+
+    def _park(self, card: "_Card") -> None:
+        """Park: a snooze that never ends. The banner goes to the Parked list until you deal with it."""
+        if card._closing or not self.can_park(card.banner):
+            return
+        try:
+            self._on_park(card.banner)
+        except Exception:  # not saved: keep the banner on screen rather than lose it
+            log.exception("banner not parked")
+            return
+        card.close()
+
     def _clicked(self, card: "_Card") -> None:
         try:
             self._on_click(card.banner.url)
@@ -530,10 +546,12 @@ class _Card(_Window):
         tk.Label(text, text=clip(banner.body, 120), bg=p["bg"], fg=p["body"], anchor="w",
                  justify="left", wraplength=wrap, font=("Segoe UI", 9)).pack(fill="x")
 
-        # Footer, full text width: Snooze, then the choices in its place.
+        # Footer, full text width: Snooze and Park; Snooze's choices replace both.
         foot = tk.Frame(text, bg=p["bg"])
         foot.pack(fill="x", pady=(px(4), 0))
         _link(mgr, foot, "Snooze", lambda: self._show_snooze_choices(foot), SNOOZE_FONT).pack(side="left")
+        if mgr.can_park(banner):
+            _link(mgr, foot, "Park", lambda: mgr._park(self), SNOOZE_FONT).pack(side="left", padx=(px(12), 0))
 
         # Tk passes a click on any child to its toplevel's bindings too, so "open" is bound once,
         # on the toplevel. The cross handles its own click and returns "break" so the click

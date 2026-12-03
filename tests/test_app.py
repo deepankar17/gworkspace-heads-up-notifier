@@ -379,6 +379,44 @@ class AppTests(unittest.TestCase):
         self.run_poll(FakeWatcher(error=ApiError(401, "UNAUTHENTICATED")))
         self.assertEqual(self.app.popups.show.call_args.args[4], "app")  # the bell and the app's name
 
+    def parked_list(self):
+        from gchat_notifier import parked
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(parked, "PARKED_FILE", Path(tmp.name) / "parked.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return parked
+
+    def wait_for(self, condition):
+        for _ in range(100):  # the count is updated on a thread of its own
+            if condition():
+                return
+            app_mod.time.sleep(0.02)
+        self.fail("not reached")
+
+    def test_parking_saves_and_counts_in_the_tray(self):
+        from gchat_notifier.popup import Banner
+
+        parked = self.parked_list()
+        self.app._park_banner(Banner("Priya", "hi", "https://chat.google.com/", "spaces/A"))
+        self.wait_for(lambda: self.app._parked_unread == 1)
+        self.assertEqual([p.title for p in parked.load()], ["Priya"])
+        parked.set_read(parked.load()[0].id, True)  # the Parked window, in its own process
+        self.app._refresh_parked()
+        self.assertEqual(self.app._parked_unread, 0)
+
+    def test_read_elsewhere_marks_parked_read_but_a_meeting_ending_does_not(self):
+        from gchat_notifier.popup import Banner
+
+        parked = self.parked_list()
+        for group in ("spaces/B", "mail:m1", "cal:e1"):
+            parked.add(Banner("T", "b", "https://chat.google.com/", group))
+        self.run_poll(FakeWatcher(PollResult(cleared=["spaces/B", "mail:m1", "cal:e1"])))
+        self.assertEqual({p.group: p.read for p in parked.load()},
+                         {"spaces/B": True, "mail:m1": True, "cal:e1": False})
+        self.assertEqual(self.app._parked_unread, 1)
+
     def test_calendar_alerts_join_and_replace_by_clearing_first(self):
         reminder = Alert(source="calendar", group="cal:e1", title="Starting now: Standup", body="10:00",
                          url="https://meet.google.com/x", message="cal:e1#1")

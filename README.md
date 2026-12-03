@@ -58,6 +58,8 @@ banner closes on its own.
 - **One click opens the message.** ✕ dismisses it.
 - **Snooze** for 5 minutes, 15 minutes or 1 hour, and it comes back (unless you read it
   in the meantime).
+- **Park** it for later: a snooze with no end. It leaves the screen and waits in your
+  [Parked list](#park-it-for-later) until you have time for it.
 - **Never steals your typing.** Banners don't take keyboard focus.
 - **Quiet while you present.** During screen sharing or a full-screen app, banners wait and
   appear when you finish. You can let meeting reminders through.
@@ -70,6 +72,26 @@ banner closes on its own.
 <br clear="right">
 
 <p align="center"><img src="docs/images/snooze.png" alt="A meeting reminder banner with Snooze choices: 5 min, 15 min, 1 hour" width="380"></p>
+
+### Park it for later
+
+Some messages need you, just not right now. Click **Park** on the banner: it leaves the screen
+and goes to your Parked list, like keeping a message unread until you have time. Open the list
+from the tray icon: **Parked notifications…** (the number in brackets is how many are still
+unread).
+
+<p align="center"><img src="docs/images/parked-window.png" alt="The Parked notifications window: four parked items with the date each arrived and was parked, and Open, Mark read or Mark unread, and Remove buttons" width="460"></p>
+
+For each one:
+
+- **Open** opens the message, email or meeting, and marks it read in the list.
+- **Mark read / Mark unread** keeps track of where you are with it. Unread ones stay on top.
+- **Remove** takes it off the list without opening it. **Remove read** clears all read ones.
+
+Parked items stay until you remove them, also after a restart (they are kept in `parked.json`
+in the settings folder, on your PC only). "Read" and "unread" here are the list's own marks:
+the app never changes anything in Gmail or Chat, so the message itself is marked read only when
+you open it.
 
 ## Get started
 
@@ -348,6 +370,7 @@ the tray menu: **Open settings folder**.
 | Open Google Chat (left click) | opens your Chrome Chat app |
 | Pause alerts for 1 hour / Resume | quiet time; the count keeps updating |
 | Check now | checks immediately |
+| Parked notifications (N)… | the banners you parked, N still unread |
 | Clear banners | closes every banner on screen, waiting behind "+N more" and snoozed |
 | Settings… | Google client file, sign-in, and every alert and banner option |
 | Sign in… / Sign out | manage the Google sign-in |

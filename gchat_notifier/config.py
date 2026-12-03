@@ -38,6 +38,7 @@ CHAT_ICON_FILE = APP_DIR / "chat.png"  # optional: your own icon for Chat banner
 GOOGLE_CHAT_ICON_FILE = APP_DIR / "google-chat.png"  # Chat banners when Chrome has no Chat app
 MAIL_ICON_FILE = APP_DIR / "gmail.ico"
 CALENDAR_ICON_FILE = APP_DIR / "calendar.png"
+PARKED_FILE = APP_DIR / "parked.json"  # banners you parked to act on later (title, preview, link)
 LOG_FILE = APP_DIR / "gchat-notifier.log"  # the tray process only: it alone rotates this file
 CLI_LOG_FILE = APP_DIR / "gchat-notifier-cli.log"  # every run except the tray (alert clicks, --link-client…)
 

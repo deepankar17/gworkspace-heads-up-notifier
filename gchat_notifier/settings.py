@@ -330,23 +330,28 @@ class SettingsWindow:
         self.root.destroy()
 
 
-def run(cfg: dict) -> int:
+def run_window(name: str, title: str, build) -> int:
+    """Run one of the app's own windows (its own process): one copy at a time (a second start
+    brings the first forward), the bell as its icon. build(root) fills the Tk root."""
     from PIL import ImageTk
 
     from . import osutil
     from .icons import app_icon
 
-    name = "Local\\gchat-notifier-settings"
     instance = osutil.acquire_single_instance(name)
     if instance is None:  # already open: bring it forward
-        osutil.focus_existing(name, TITLE)
+        osutil.focus_existing(name, title)
         return 0
     root = tk.Tk()
     bell = ImageTk.PhotoImage(app_icon(64), master=root)
     root.iconphoto(True, bell)  # the bell in the title bar and taskbar
-    SettingsWindow(root, cfg)
+    build(root)
     osutil.bring_to_front()  # macOS: the menu bar app has no Dock icon until a window opens
     root.lift()
     root.focus_force()
     root.mainloop()
     return 0
+
+
+def run(cfg: dict) -> int:
+    return run_window("Local\\gchat-notifier-settings", TITLE, lambda root: SettingsWindow(root, cfg))

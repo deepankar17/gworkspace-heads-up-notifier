@@ -366,7 +366,8 @@ class _MacCard(_MacWindow):
             body.setFrame_(ak.NSMakeRect(*parts["body"]))
             self.add(body)
         self._foot_frame = parts["foot"]
-        self._links([("Snooze", self._show_snooze_choices)])
+        self._links([("Snooze", self._show_snooze_choices)]
+                    + ([("Park", lambda: mgr._park(self))] if mgr.can_park(banner) else []))
         self._start_timer()
 
     def _links(self, links: list) -> None:

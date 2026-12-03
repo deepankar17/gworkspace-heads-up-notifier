@@ -15,7 +15,9 @@ from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import AuthorizedSession
 
 from . import auth, config, icons, launcher, osutil
+from . import parked as parked_list
 from .calendar_watch import CALENDAR_SCOPE, CalendarClient, CalendarWatcher
+from .calendar_watch import GROUP_PREFIX as CALENDAR_GROUP
 from .chat_client import OFFLINE, ApiError, ChatClient
 from .config import APP_DIR, AUMID, CLIENT_SECRET_FILE, CONFIG_FILE, DISPLAY_NAME, TOKEN_FILE
 from .mail import GMAIL_SCOPE, MailClient, MailWatcher
@@ -87,6 +89,7 @@ class App:
         self._held: list[tuple[float, float, Alert]] = []  # Chat alerts held back: (check at, held since, alert)
         self._files = self._settings_files()  # what Settings may change, seen at start
         self._settings_offered = False  # opened Settings once on a first run (no client file)
+        self._parked_unread, self._parked_stamp = 0, None  # Parked list: unread count, file stamp
         self.toaster = None  # Windows notification centre; macOS has only the banners
         if not osutil.MAC:
             try:
@@ -105,7 +108,8 @@ class App:
                     on_click=lambda url: launcher.open_url(self.cfg, url),
                     sound=bool(cfg["sound"]),
                     icon_images=icons.banner_icons(cfg),
-                    hold=self._holds_banner)
+                    hold=self._holds_banner,
+                    on_park=self._park_banner)
                 if self.popups.failed:
                     self.popups = None
             except Exception as exc:
@@ -150,6 +154,8 @@ class App:
             item(lambda _: self._extra_access_label(), self._start_sign_in,
                  visible=lambda _: any(s.needs_signin for s in self.sources.values())),
             item("Check now", lambda: self.wake.set()),
+            item(lambda _: f"Parked notifications ({self._parked_unread})…" if self._parked_unread
+                 else "Parked notifications…", lambda: self._spawn_window("--parked", self._refresh_parked)),
             item("Settings…", self._open_settings),
             # Always shown with banners on: pystray builds the menu ahead of time, so a count-based
             # visibility would lag behind banners appearing and being closed.
@@ -159,6 +165,34 @@ class App:
             item("Open settings folder", lambda: osutil.open_folder(APP_DIR)),
             item("Quit", self._quit),
         )
+
+    # ---------------------------------------------------------------- parked banners
+
+    def _park_banner(self, banner) -> None:
+        """Banner thread: Park was clicked. Raises if it could not be saved (the banner then stays).
+        The tray count is updated off this thread, so the banners never wait on the menu."""
+        entries = parked_list.add(banner)
+        threading.Thread(target=self._refresh_parked, args=(entries,), name="parked-count", daemon=True).start()
+
+    def _refresh_parked(self, entries=None) -> None:
+        """The tray item's unread count. The Parked window and "read elsewhere" change the file
+        too: the poller sees its stamp move."""
+        self._parked_stamp = parked_list.mtime()
+        unread = parked_list.unread_count(entries)
+        if unread != self._parked_unread:
+            self._parked_unread = unread
+            try:
+                self.icon.update_menu()  # pystray builds the menu ahead of time
+            except Exception:  # not shown yet
+                pass
+
+    def _mark_parked_read(self, groups) -> None:
+        """Conversations or emails read elsewhere: mark their parked items read (they stay listed)."""
+        try:
+            if parked_list.mark_read_groups(groups):
+                self._refresh_parked()
+        except OSError as exc:  # busy or unwritable: they stay unread until you mark them
+            log.warning("parked items not marked read: %s", exc)
 
     def _extra_access_label(self) -> str:
         names = " + ".join(s.name for s in self.sources.values() if s.needs_signin)
@@ -256,17 +290,23 @@ class App:
         self.wake.set()
 
     def _open_settings(self) -> None:
+        # When it closes: apply what was changed at once, even while waiting for sign-in.
+        self._spawn_window("--settings", self.wake.set)
+
+    @staticmethod
+    def _spawn_window(flag: str, on_close) -> None:
+        """Open one of the app's windows (Settings, Parked) as its own process; on_close() once it closes."""
         try:
-            settings = osutil.spawn_self("--settings", cwd=str(APP_DIR))
+            window = osutil.spawn_self(flag, cwd=str(APP_DIR))
         except OSError as exc:
-            log.error("settings window could not start: %s", exc)
+            log.error("%s window could not start: %s", flag, exc)
             return
 
-        def wake_when_closed():  # apply what was changed at once, even while waiting for sign-in
-            settings.wait()
-            self.wake.set()
+        def when_closed():
+            window.wait()
+            on_close()
 
-        threading.Thread(target=wake_when_closed, name="settings-wait", daemon=True).start()
+        threading.Thread(target=when_closed, name=f"{flag[2:]}-wait", daemon=True).start()
 
     @staticmethod
     def _settings_files() -> tuple:
@@ -345,6 +385,7 @@ class App:
 
     def _setup(self, icon) -> None:
         icon.visible = True
+        self._refresh_parked()
         threading.Thread(target=self._worker, name="poller", daemon=True).start()
         if self.popups:  # off the start-up path: banners use drawn icons until Google's arrive
             threading.Thread(target=self._fetch_icons, name="icons", daemon=True).start()
@@ -368,6 +409,8 @@ class App:
         and leave the tray showing a stale status with no alerts."""
         try:
             self._apply_settings_files()
+            if parked_list.mtime() != self._parked_stamp:  # the Parked window opened, marked or removed some
+                self._refresh_parked()
             if self.watcher is None and not self._connect():
                 return delay if self.state != "signin" else SIGNIN_RECHECK
             watcher = self.watcher
@@ -498,6 +541,11 @@ class App:
                 self.toaster.clear_group(group)
             if self.popups:
                 self.popups.clear_group(group)
+        # Chat or email read elsewhere: parked ones are marked read. A meeting ending or moving
+        # clears its reminder too, but that is not reading it.
+        read = [g for g in result.cleared if not g.startswith(CALENDAR_GROUP)]
+        if read:
+            self._mark_parked_read(read)
         self._deliver(self._hold_if_chat_in_front(result.alerts))
 
     def _hold_if_chat_in_front(self, alerts: list[Alert]) -> list[Alert]:
