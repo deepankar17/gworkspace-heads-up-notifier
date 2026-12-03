@@ -26,6 +26,10 @@ if MAC:
     APP_DIR = Path.home() / "Library" / "Application Support" / APP_NAME
 else:
     APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
+# Windows: where the installer puts the app (packaging/setup_main.py), so an update replaces it there.
+INSTALL_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / FILE_NAME
+# Why the installer's last /quiet run failed (setup_main writes it, the app shows it once and removes it).
+SETUP_ERROR_FILE = APP_DIR / "setup-error.txt"
 CONFIG_FILE = APP_DIR / "config.json"
 CLIENT_SECRET_FILE = APP_DIR / "client_secret.json"
 # Windows: the token, DPAPI-encrypted (readable only by this Windows user). macOS: the token is in
@@ -86,6 +90,8 @@ DEFAULTS: dict = {
     # banners while you present, share your screen or run a full-screen app
     "show_while_presenting": {kind: False for kind in KINDS},
     "sound": True,
+    # Ask GitHub once a day whether a newer version is out (a banner offers it; nothing installs by itself).
+    "check_for_updates": True,
     # Alerts from bots (Jira, Jenkins...) too.
     "notify_bots": True,
     # No alert while the Chat window is the active window; it still counts as unread.

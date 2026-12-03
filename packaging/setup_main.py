@@ -21,9 +21,9 @@ from pathlib import Path
 from gchat_notifier.config import APP_DIR as DATA_DIR
 from gchat_notifier.config import DISPLAY_NAME as APP_NAME
 from gchat_notifier.config import EXE_NAME as EXE
-from gchat_notifier.config import FILE_NAME
+from gchat_notifier.config import INSTALL_DIR  # unchanged, so updates replace it
+from gchat_notifier.config import SETUP_ERROR_FILE
 
-INSTALL_DIR = Path(os.environ["LOCALAPPDATA"]) / "Programs" / FILE_NAME  # unchanged, so updates replace it
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GChatNotifier"  # = install.UNINSTALL_KEY
 NO_WINDOW = 0x08000000
 DETACHED = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -91,6 +91,22 @@ def replace_files(payload: Path) -> None:
         archive.extractall(INSTALL_DIR)  # extractall keeps every file inside INSTALL_DIR
 
 
+def quiet_failure(exc: Exception) -> None:
+    """/quiet (an update from the app, or IT) has no one to show the error to: note it for the app,
+    and start whichever copy is in place again, since stop_app() has already closed it."""
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        SETUP_ERROR_FILE.write_text(str(exc), encoding="utf-8")
+    except OSError:
+        pass
+    exe = INSTALL_DIR / EXE
+    if exe.exists():
+        try:
+            subprocess.Popen([str(exe)], cwd=str(DATA_DIR), creationflags=DETACHED, close_fds=True)
+        except OSError:
+            pass
+
+
 def main(argv: list[str]) -> int:
     """/quiet: no questions or messages (for IT deployment); /nostartup: no start at sign-in."""
     flags = {a.lower().lstrip("/-") for a in argv}
@@ -117,7 +133,9 @@ def main(argv: list[str]) -> int:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         subprocess.Popen([str(exe)], cwd=str(DATA_DIR), creationflags=DETACHED, close_fds=True)
     except Exception as exc:  # show it: there is no console to read
-        if not quiet:
+        if quiet:
+            quiet_failure(exc)
+        else:
             message(f"Setup did not finish:\n\n{exc}", icon=MB_ICONERROR)
         return 2
     if quiet:

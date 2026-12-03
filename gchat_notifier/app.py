@@ -14,7 +14,7 @@ import pystray
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import AuthorizedSession
 
-from . import auth, config, icons, launcher, osutil
+from . import __version__, auth, config, icons, launcher, osutil, update
 from . import parked as parked_list
 from .calendar_watch import CALENDAR_SCOPE, CalendarClient, CalendarWatcher
 from .calendar_watch import GROUP_PREFIX as CALENDAR_GROUP
@@ -30,6 +30,9 @@ RESTART_KEYS = ("popup_position",)  # banner thread built at start: a change res
 SIGNIN_RECHECK = 60.0  # while waiting for a sign-in (Settings may finish it at any time)
 SIGNIN_REMIND = 3600.0  # still signed out: the "sign in again" banner comes back this often
 SIGNIN_GROUP = "signin"  # the sign-in banner's group: cleared once connected again
+UPDATE_FIRST_CHECK = 60.0  # after start: let sign-in and the first polls go first
+UPDATE_EVERY = 24 * 3600.0  # then once a day (Settings can turn it off; the tray menu checks at once)
+UPDATE_GROUP = "update"
 OFFLINE_MAX_BACKOFF = 60.0  # resume quickly once the network is back
 MAX_TOASTS_PER_POLL = 4  # only for Windows toasts; banners stack and keep everything
 # The Chat window's title never names the open conversation, so "Chat is in front" cannot tell
@@ -70,6 +73,9 @@ class App:
         self.stop = threading.Event()
         self.wake = threading.Event()
         self._signin_lock = threading.Lock()
+        self._update: update.Release | None = None  # a newer version on GitHub, once seen
+        self._check_update_now = threading.Event()  # the tray menu's "Check for updates"
+        self._updating = threading.Lock()  # one download and installer at a time
         self.paused_until = 0.0
         self.state = "starting"  # ok | paused | signin | error | starting
         self.status = "Starting…"
@@ -161,6 +167,8 @@ class App:
             item(lambda _: f"Parked notifications ({self._parked_unread})…" if self._parked_unread
                  else "Parked notifications…", lambda: self._spawn_window("--parked", self._refresh_parked)),
             item("Settings…", self._open_settings),
+            item(lambda _: f"Update to version {self._update.version}…" if self._update else "Check for updates",
+                 self._update_menu),
             # Always shown with banners on: pystray builds the menu ahead of time, so a count-based
             # visibility would lag behind banners appearing and being closed.
             item("Clear banners", lambda: self.popups.clear_all(), visible=lambda _: bool(self.popups)),
@@ -416,6 +424,110 @@ class App:
         threading.Thread(target=self._worker, name="poller", daemon=True).start()
         if self.popups:  # off the start-up path: banners use drawn icons until Google's arrive
             threading.Thread(target=self._fetch_icons, name="icons", daemon=True).start()
+        threading.Thread(target=self._updates, name="updates", daemon=True).start()
+
+    # ---------------------------------------------------------------- new versions
+
+    def _updates(self) -> None:
+        """Say so once after an update; then look for a newer version a minute after start and
+        once a day (if Settings allows), or at once from the tray menu."""
+        before = update.previous_version()
+        failed = update.installer_error()
+        if failed:
+            self._update_failed(failed, update.RELEASES_LATEST)
+        elif before and update.is_newer(__version__, than=before):
+            page = update.release_page(__version__)
+            # a Windows toast's click can only open Google's pages
+            body = "Click here to see what's new" if self.popups else "Your settings and sign-in stayed."
+            self._update_notice(f"Updated to version {__version__}", body, lambda: osutil.open_in_browser(page))
+        asked = self._check_update_now.wait(UPDATE_FIRST_CHECK)
+        update.clean_downloads()  # an earlier update's installer: it has finished by now
+        while not self.stop.is_set():
+            self._check_update_now.clear()
+            if asked or self.cfg["check_for_updates"]:
+                self._check_for_update(asked)
+            asked = self._check_update_now.wait(UPDATE_EVERY)
+
+    def _check_for_update(self, asked: bool) -> None:
+        """asked: from the tray menu, so the answer is shown even when there is nothing new."""
+        try:
+            release = update.latest()
+        except update.UpdateError as exc:
+            log.info("update check failed: %s", exc)
+            if asked:
+                self._update_notice("Could not check for updates", f"{exc}. Please try again later.")
+            return
+        if not update.is_newer(release.version):
+            log.info("up to date (%s; latest %s)", __version__, release.version)
+            if asked:
+                self._update_notice("You have the latest version", f"Version {__version__}")
+            return
+        new = self._update is None or self._update.version != release.version
+        self._update = release
+        osutil.run_on_ui(self.icon.update_menu)  # "Check for updates" becomes "Update to version …"
+        if (new or asked) and not self._updating.locked():  # not over the "Updating…" banner
+            log.info("version %s is available", release.version)
+            self._offer_update(release)
+
+    def _update_notice(self, title: str, body: str, action=None) -> None:
+        """The one update banner: each replaces the one before."""
+        self._clear_group(UPDATE_GROUP)
+        self._notice(title, body, "update", group=UPDATE_GROUP, action=action)
+
+    def _offer_update(self, release: update.Release) -> None:
+        if not self.popups:  # a Windows toast's click can only open a page
+            body = f"{osutil.TRAY_HINT} and choose Update to version {release.version}…"
+        elif update.can_install(release):
+            body = "Click here to update. Your settings and sign-in stay."
+        else:
+            body = "Click here to download it"
+        self._update_notice(f"Version {release.version} is available", body, lambda: self._get_update(release))
+
+    def _update_menu(self) -> None:
+        if self._update is None:
+            self._check_update_now.set()
+        else:
+            self._get_update(self._update)
+
+    def _get_update(self, release: update.Release) -> None:
+        """Update in one click where the installer can, else open the release page to download it."""
+        if update.can_install(release):
+            self._start_update(release)
+        else:
+            osutil.open_in_browser(release.page)
+
+    def _start_update(self, release: update.Release) -> None:
+        threading.Thread(target=self._install_update, args=(release,), name="update", daemon=True).start()
+
+    def _install_update(self, release: update.Release) -> None:
+        """Download the installer, check it, and start it: it closes this app and starts the new one."""
+        if not self._updating.acquire(blocking=False):
+            return  # already downloading
+        try:
+            self._update_notice(f"Updating to version {release.version}",
+                                "Downloading. The app restarts by itself in a minute.")
+            setup = update.download(release)
+            from . import install  # Windows only, like can_install()
+            update.run_installer(setup, startup=install.STARTUP_LNK.exists())
+            log.info("installer for version %s started", release.version)
+            return
+        except update.UpdateError as exc:
+            log.warning("update to %s failed: %s", release.version, exc)
+            reason = str(exc)
+        except Exception as exc:  # saving or starting the installer, or anything unforeseen: never leave
+            log.exception("update to %s failed", release.version)  # "Updating…" up with nothing happening
+            reason = f"The installer could not be saved or started ({exc.__class__.__name__})"
+        finally:
+            self._updating.release()
+        self._update_failed(reason, release.page)
+
+    def _update_failed(self, reason: str, page: str) -> None:
+        if self.popups:
+            body = f"{reason}. Click here to download it yourself."
+        else:  # a Windows toast's click can only open Google's pages
+            item = f"Update to version {self._update.version}…" if self._update else "Check for updates"
+            body = f"{reason}. {osutil.TRAY_HINT} and choose {item} to try again."
+        self._update_notice("The update did not work", body, lambda: osutil.open_in_browser(page))
 
     def _fetch_icons(self) -> None:
         if icons.fetch_google_icons() and self.popups:
