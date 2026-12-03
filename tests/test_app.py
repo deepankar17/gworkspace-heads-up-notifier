@@ -1,4 +1,5 @@
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -455,6 +456,136 @@ class AppTests(unittest.TestCase):
         self.reconnect()  # signed in again, here or in Settings: a later expiry alerts again
         self.expire(1000.0 + 11 * app_mod.SIGNIN_REMIND)
         self.assertEqual(self.app.toaster.show.call_count, 1)
+
+    # ---------------------------------------------------------------- new versions
+
+    def newer(self, version="9.0.0"):
+        return app_mod.update.Release(version, app_mod.update.release_page(version), "https://x", "ab" * 32)
+
+    def click(self, action, installable=False):
+        """Run a banner's action; returns the browser and the one-click update it may have started."""
+        with mock.patch.object(app_mod.update, "can_install", return_value=installable), \
+             mock.patch.object(app_mod.osutil, "open_in_browser") as browse, \
+             mock.patch.object(self.app, "_start_update") as start:
+            action()
+        return browse, start
+
+    def check(self, asked=False, release=None, error=None, installable=False):
+        self.app.popups = self.app.popups or mock.Mock(count=0)
+        latest = mock.Mock(side_effect=error) if error else mock.Mock(return_value=release or self.newer())
+        with mock.patch.object(app_mod.update, "latest", latest), \
+             mock.patch.object(app_mod.update, "can_install", return_value=installable), \
+             mock.patch.object(app_mod.osutil, "run_on_ui"):
+            self.app._check_for_update(asked)
+
+    def test_a_newer_version_is_offered_once_and_its_click_opens_the_release_page(self):
+        self.check()
+        self.check()  # the daily check finds the same version: not again
+        self.assertEqual(self.app.popups.show.call_count, 1)
+        (title, body, _url, group, source), action = self.banner()
+        self.assertEqual((title, body, group, source),
+                         ("Version 9.0.0 is available", "Click here to download it", app_mod.UPDATE_GROUP, "app"))
+        self.click(action)[0].assert_called_once_with(app_mod.update.release_page("9.0.0"))
+        self.assertEqual(self.app._update.version, "9.0.0")  # the tray item now offers it
+        self.check(release=self.newer("9.1.0"))  # an even newer one: told again
+        self.assertEqual(self.app.popups.show.call_count, 2)
+
+    def test_installed_copy_updates_in_one_click(self):
+        self.check(installable=True)
+        (_title, body, *_), action = self.banner()
+        self.assertEqual(body, "Click here to update. Your settings and sign-in stay.")
+        self.click(action, installable=True)[1].assert_called_once_with(self.app._update)
+
+    def test_nothing_new_is_said_only_when_asked(self):
+        current = self.newer(app_mod.__version__)
+        self.check(release=current)
+        self.check(error=app_mod.update.UpdateError("GitHub returned 503"))
+        self.app.popups.show.assert_not_called()  # the daily check stays quiet
+        self.check(asked=True, release=current)
+        self.assertEqual(self.banner()[0][:2], ("You have the latest version", f"Version {app_mod.__version__}"))
+        self.check(asked=True, error=app_mod.update.UpdateError("GitHub returned 503"))
+        self.assertEqual(self.banner()[0][:2], ("Could not check for updates", "GitHub returned 503. Please try again later."))
+
+    def test_tray_item_checks_then_updates(self):
+        self.app._update_menu()
+        self.assertTrue(self.app._check_update_now.is_set())  # nothing known yet: check now
+        self.app._update = self.newer()
+        self.click(self.app._update_menu, installable=True)[1].assert_called_once_with(self.app._update)
+        self.click(self.app._update_menu)[0].assert_called_once_with(self.app._update.page)
+
+    @unittest.skipUnless(sys.platform == "win32", "the Windows installer")
+    def test_update_downloads_checks_and_starts_the_installer_keeping_start_at_sign_in(self):
+        from gchat_notifier import install
+        self.app.popups = mock.Mock(count=0)
+        setup = Path(tempfile.gettempdir()) / "Setup.exe"
+        with tempfile.TemporaryDirectory() as tmp:
+            startup = Path(tmp) / "startup.lnk"
+            with mock.patch.object(app_mod.update, "download", return_value=setup) as download, \
+                 mock.patch.object(app_mod.update, "run_installer") as run, \
+                 mock.patch.object(install, "STARTUP_LNK", startup):
+                self.app._install_update(self.newer())
+                startup.write_text("")
+                self.app._install_update(self.newer())
+        download.assert_called_with(self.newer())
+        self.assertEqual([c.kwargs["startup"] for c in run.call_args_list], [False, True])
+        self.assertEqual(self.banner()[0][0], "Updating to version 9.0.0")
+        self.assertFalse(self.app._updating.locked())
+
+    def test_failed_update_says_why_and_offers_the_page(self):
+        self.app.popups = mock.Mock(count=0)
+        with mock.patch.object(app_mod.update, "download",
+                               side_effect=app_mod.update.UpdateError("The download did not match GitHub's checksum")), \
+             mock.patch.object(app_mod.update, "run_installer") as run, self.assertLogs(app_mod.log, "WARNING"):
+            self.app._install_update(self.newer())
+        run.assert_not_called()
+        (title, body, *_), action = self.banner()
+        self.assertEqual((title, body), ("The update did not work", "The download did not match GitHub's checksum. "
+                                         "Click here to download it yourself."))
+        self.click(action)[0].assert_called_once_with(self.newer().page)
+
+    def test_unforeseen_or_os_errors_never_leave_updating_up(self):
+        self.app.popups = mock.Mock(count=0)
+        for error in (ValueError("odd"), PermissionError(13, "Access is denied")):
+            with mock.patch.object(app_mod.update, "download", side_effect=error), self.assertLogs(app_mod.log, "ERROR"):
+                self.app._install_update(self.newer())
+            self.assertEqual(self.banner()[0][:2], ("The update did not work", "The installer could not be saved or "
+                             f"started ({error.__class__.__name__}). Click here to download it yourself."))
+            self.assertFalse(self.app._updating.locked())
+
+    def test_no_new_offer_over_the_updating_banner(self):
+        with self.app._updating:  # downloading
+            self.check(asked=True)
+        self.app.popups.show.assert_not_called()
+
+    def test_toasts_say_where_to_go_since_their_click_opens_only_google(self):
+        self.assertIsNone(self.app.popups)  # Windows toasts only
+        self.app._update = self.newer()
+        self.app._update_failed("GitHub returned 404", self.newer().page)
+        body = self.app.toaster.show.call_args.args[1]
+        self.assertEqual(body, f"GitHub returned 404. {app_mod.osutil.TRAY_HINT} and choose Update to version "
+                               "9.0.0… to try again.")
+        self.assertNotIn("Click here", body)
+
+    def run_updates_start(self, previous=None, failed=None):
+        self.app.stop.set()  # only the start: no checks
+        with mock.patch.object(app_mod, "UPDATE_FIRST_CHECK", 0), \
+             mock.patch.object(app_mod.update, "previous_version", return_value=previous), \
+             mock.patch.object(app_mod.update, "installer_error", return_value=failed), \
+             mock.patch.object(app_mod.update, "clean_downloads"):
+            self.app._updates()
+
+    def test_after_an_update_says_so_and_a_failed_installer_says_why(self):
+        self.app.popups = mock.Mock(count=0)
+        self.run_updates_start(previous="0.0.1")
+        self.assertEqual(self.banner()[0][:2], (f"Updated to version {app_mod.__version__}", "Click here to see what's new"))
+        self.run_updates_start(previous="0.0.1", failed="The running copy could not be closed")
+        (title, body, *_), action = self.banner()
+        self.assertEqual((title, body), ("The update did not work", "The running copy could not be closed. "
+                                         "Click here to download it yourself."))
+        self.click(action)[0].assert_called_once_with(app_mod.update.RELEASES_LATEST)
+        self.app.popups = None
+        self.run_updates_start(previous="0.0.1")
+        self.assertEqual(self.app.toaster.show.call_args.args[1], "Your settings and sign-in stayed.")
 
     def test_own_notices_are_the_apps_not_chat(self):
         self.app.popups = mock.Mock(count=0)

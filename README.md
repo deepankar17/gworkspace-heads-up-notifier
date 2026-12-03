@@ -66,6 +66,8 @@ banner closes on its own.
 - **An unread count** on the tray icon. Pause all alerts for an hour from its menu.
 - **Your choice per kind of alert:** stay until you act or close after a few seconds, show
   the message text or hide it, show while presenting or not.
+- **Updates in one click.** When a new version is out, a banner says so; click it and the app
+  updates itself and restarts, keeping your settings and sign-in.
 - **Read-only and private.** It never sends, changes or deletes anything. Nothing leaves your
   PC except the calls to Google, made with your own sign-in.
 
@@ -297,6 +299,10 @@ Open **Settings…** from the tray icon. Changes apply within a few seconds.
   anything in Chat, Gmail or Calendar.
 - **Your own Google project, your own sign-in.** There is no server in between: the app talks
   straight to Google from your PC.
+- **New versions:** once a day the app asks GitHub's public release page whether a newer version
+  is out. No sign-in, nothing about you. An update is the release's own installer, checked
+  against the SHA-256 that GitHub lists for it before it runs. Turn the check off in
+  **Settings → Banners & sound → Other**.
 - **Stays on your PC.** The sign-in token is encrypted with Windows DPAPI, so only your Windows
   account can read it. Message text is never written to the log.
 - **Revoke any time** at <https://myaccount.google.com/permissions>.
@@ -364,6 +370,12 @@ Alerts stop and the tray icon turns grey. A banner says **Google sign-in expired
 and your browser opens Google's sign-in again. Missed or closed it? It comes back every hour
 until you sign in. After **Sign out** in the tray menu it stays quiet, because you meant it.
 
+**How do I update?**
+The app tells you: when a new version is out, a banner says **Version N is available**. Click it
+and it downloads the new installer, checks it, closes itself, updates and starts again; your
+settings and sign-in stay. You can also choose **Check for updates** in the tray menu. On a Mac,
+a portable copy or a copy run from source, the banner opens the download page instead.
+
 **Where are my settings?**
 `%LOCALAPPDATA%\gchat-notifier` (`config.json`, the log, the encrypted sign-in). Open it from
 the tray menu: **Open settings folder**.
@@ -378,6 +390,7 @@ the tray menu: **Open settings folder**.
 | Parked notifications (N)… | the banners you parked, N still unread |
 | Clear banners | closes every banner on screen, waiting behind "+N more" and snoozed |
 | Settings… | Google client file, sign-in, and every alert and banner option |
+| Check for updates / Update to version N… | asks GitHub now; once a newer version is known, installs it |
 | Sign in… / Sign out | manage the Google sign-in |
 | Open settings folder | config, log, token |
 

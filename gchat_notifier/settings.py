@@ -29,7 +29,7 @@ SETUP_GUIDE_URL = "https://github.com/deepankar17/gworkspace-heads-up-notifier#s
 # On/off settings shown as checkboxes; the form uses the config keys themselves.
 BOOL_KEYS = ("mentions_include_direct_messages", "mentions_include_all", "notify_bots", "respect_space_settings",
              "skip_when_chat_focused", "email_alerts", "email_include_cc", "calendar_alerts", "calendar_invites",
-             "sound")
+             "sound", "check_for_updates")
 LINK, MUTED, ERROR = "#0a64d8", "#6e6e73", "#b3261e"
 MAC = config.MAC
 HEADING_FONT = ("Helvetica Neue", 13, "bold") if MAC else ("Segoe UI Semibold", 10)
@@ -246,6 +246,7 @@ class SettingsWindow:
             "app.")).pack(anchor="w", pady=(6, 0))
         self._heading(tab, "Other")
         self._check(tab, "sound", "Play a sound")
+        self._check(tab, "check_for_updates", "Tell me when a new version is out (checked once a day)")
         self._entry_row(tab, "poll", "Check for new messages every", "seconds", 5)
 
     def _sync(self) -> None:
