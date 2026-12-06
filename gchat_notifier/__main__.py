@@ -5,6 +5,7 @@ pythonw -m gchat_notifier --open URI      handle a click on an alert (registered
 python  -m gchat_notifier --signin        sign in from a terminal
 python  -m gchat_notifier --demo          show sample alerts
 pythonw -m gchat_notifier --settings      settings window (Google client, sign-in, alerts)
+pythonw -m gchat_notifier --about         the same window at its About tab (version, updates)
 pythonw -m gchat_notifier --parked        the parked notifications (Park on a banner)
 python  -m gchat_notifier --link-client F link a downloaded OAuth client file (checked, then copied)
 python  -m gchat_notifier --setup         register for this user (shortcuts, alert name, link handler;
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--signin", action="store_true")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--settings", action="store_true")
+    parser.add_argument("--about", action="store_true")
     parser.add_argument("--parked", action="store_true")
     parser.add_argument("--link-client", metavar="FILE", help="link a Desktop-app OAuth client JSON file")
     parser.add_argument("--setup", action="store_true")
@@ -42,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     if sys.stdout is None:  # no console (pythonw, the packaged app): print() would fail
         # UTF-8: with Windows' default code page a non-ASCII character would crash the print
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    tray = not (args.open is not None or args.signin or args.demo or args.settings or args.parked
+    tray = not (args.open is not None or args.signin or args.demo or args.settings or args.about or args.parked
                 or args.setup or args.uninstall or args.link_client is not None)
     config.setup_logging(args.verbose, config.LOG_FILE if tray else config.CLI_LOG_FILE)
     cfg = config.load()  # after logging, so a bad config.json is reported in the log
@@ -65,9 +67,9 @@ def main(argv: list[str] | None = None) -> int:
               + ". Next: sign in (Settings -> Sign in with Google, or --signin).")
         return 0
 
-    if args.settings:
+    if args.settings or args.about:
         from .settings import run
-        return run(cfg)
+        return run(cfg, about=args.about)
 
     if args.parked:
         from .parked_window import run

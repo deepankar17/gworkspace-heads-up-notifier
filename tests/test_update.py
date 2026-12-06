@@ -109,6 +109,44 @@ class InstallTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in popen.call_args_list],
                          [[str(setup), "/quiet"], [str(setup), "/quiet", "/nostartup"]])
 
+    def test_every_failure_to_install_is_said_in_words(self):
+        release = update.Release("9.0.0", "page", URL, SHA)
+        checksum = update.UpdateError("The download did not match GitHub's checksum")
+        with mock.patch.object(update, "download", side_effect=checksum), \
+             self.assertRaises(update.UpdateError) as caught:
+            update.install_release(release)
+        self.assertIs(caught.exception, checksum)  # already in words: as it is
+        for error in (ValueError("odd"), PermissionError(13, "Access is denied")):
+            with mock.patch.object(update, "download", side_effect=error), self.assertLogs(update.log, "ERROR"), \
+                 self.assertRaisesRegex(update.UpdateError,
+                                        rf"^The installer could not be saved or started \({type(error).__name__}\)$"):
+                update.install_release(release)
+
+    def test_one_update_at_a_time_across_the_tray_and_settings(self):
+        release = update.Release("9.0.0", "page", URL, SHA)
+        other = update.osutil.acquire_single_instance(update.UPDATE_LOCK)  # the other process is downloading
+        self.assertIsNotNone(other)
+        try:
+            with mock.patch.object(update, "download") as download, \
+                 self.assertRaisesRegex(update.UpdateError, "^An update is already running$"):
+                update.install_release(release)
+            download.assert_not_called()
+        finally:
+            update.osutil.release_single_instance(other)
+        with mock.patch.object(update, "download", side_effect=update.UpdateError("The download stopped (Timeout)")):
+            for _ in range(2):  # a failed try lets go of the lock: the next one may download again
+                with self.assertRaisesRegex(update.UpdateError, "stopped"):
+                    update.install_release(release)
+
+    def test_a_lock_that_cannot_be_taken_is_still_said_in_words(self):
+        release = update.Release("9.0.0", "page", URL, SHA)
+        with mock.patch.object(update.osutil, "acquire_single_instance", side_effect=OSError(13, "denied")), \
+             mock.patch.object(update.osutil, "release_single_instance") as release_lock, \
+             self.assertLogs(update.log, "ERROR"), \
+             self.assertRaisesRegex(update.UpdateError, r"could not be saved or started \(PermissionError\)"):
+            update.install_release(release)
+        release_lock.assert_not_called()  # nothing was taken
+
 
 class InstallerErrorTests(unittest.TestCase):
     def test_the_installers_note_is_read_once(self):

@@ -376,8 +376,9 @@ until you sign in. After **Sign out** in the tray menu it stays quiet, because y
 **How do I update?**
 The app tells you: when a new version is out, a banner says **Version N is available**. Click it
 and it downloads the new installer, checks it, closes itself, updates and starts again; your
-settings and sign-in stay. You can also choose **Check for updates** in the tray menu. On a Mac,
-a portable copy or a copy run from source, the banner opens the download page instead.
+settings and sign-in stay. You can also choose **Check for updates** in the tray menu, or
+**About…**, which shows the version you have and an update button. On a Mac, a portable copy
+or a copy run from source, the banner and the button open the download page instead.
 
 **Where are my settings?**
 `%LOCALAPPDATA%\gchat-notifier` (`config.json`, the log, the encrypted sign-in). Open it from
@@ -394,6 +395,7 @@ the tray menu: **Open settings folder**.
 | Clear banners | closes every banner on screen, waiting behind "+N more" and snoozed |
 | Settings… | Google client file, sign-in, and every alert and banner option |
 | Check for updates / Update to version N… | asks GitHub now; once a newer version is known, installs it |
+| About… | the version you have, what's new, and an update button (Settings, at its About tab) |
 | Sign in… / Sign out | manage the Google sign-in |
 | Open settings folder | config, log, token |
 

@@ -170,6 +170,7 @@ class App:
             item("Settings…", self._open_settings),
             item(lambda _: f"Update to version {self._update.version}…" if self._update else "Check for updates",
                  self._update_menu),
+            item("About…", lambda: self._spawn_window("--about", self.wake.set)),  # Settings, at its About tab
             # Always shown with banners on: pystray builds the menu ahead of time, so a count-based
             # visibility would lag behind banners appearing and being closed.
             item("Clear banners", lambda: self.popups.clear_all(), visible=lambda _: bool(self.popups)),
@@ -507,17 +508,15 @@ class App:
         try:
             self._update_notice(f"Updating to version {release.version}",
                                 "Downloading. The app restarts by itself in a minute.")
-            setup = update.download(release)
-            from . import install  # Windows only, like can_install()
-            update.run_installer(setup, startup=install.STARTUP_LNK.exists())
+            update.install_release(release)
             log.info("installer for version %s started", release.version)
             return
-        except update.UpdateError as exc:
+        except update.UpdateBusy:  # Settings is updating: "Updating…" stays true, and that update closes us too
+            log.info("update to %s already running in another window", release.version)
+            return
+        except update.UpdateError as exc:  # every failure: never leave "Updating…" up with nothing happening
             log.warning("update to %s failed: %s", release.version, exc)
             reason = str(exc)
-        except Exception as exc:  # saving or starting the installer, or anything unforeseen: never leave
-            log.exception("update to %s failed", release.version)  # "Updating…" up with nothing happening
-            reason = f"The installer could not be saved or started ({exc.__class__.__name__})"
         finally:
             self._updating.release()
         self._update_failed(reason, release.page)

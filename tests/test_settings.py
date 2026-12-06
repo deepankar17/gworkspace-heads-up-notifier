@@ -111,6 +111,18 @@ class LinkClientCommandTests(unittest.TestCase):
             self.assertEqual(cli.main(["--link-client", ""]), 1)
         app.assert_not_called()
 
+    def test_about_opens_settings_at_its_about_tab_not_the_tray(self):
+        from gchat_notifier import __main__ as cli
+
+        with mock.patch.object(cli.config, "setup_logging") as logging_to, mock.patch("sys.stdout"), \
+                mock.patch("sys.stderr"), mock.patch.object(cli.config, "load", return_value={}), \
+                mock.patch.object(settings, "run", return_value=0) as run, mock.patch("gchat_notifier.app.App") as app:
+            self.assertEqual(cli.main(["--about"]), 0)
+            self.assertEqual(cli.main(["--settings"]), 0)
+        self.assertEqual(run.call_args_list, [mock.call({}, about=True), mock.call({}, about=False)])
+        app.assert_not_called()
+        self.assertEqual(logging_to.call_args.args[1], cli.config.CLI_LOG_FILE)  # the tray's log is the tray's
+
 
 class FormTests(unittest.TestCase):
     def test_round_trip_keeps_the_config(self):
@@ -161,8 +173,89 @@ class FormTests(unittest.TestCase):
                 self.assertEqual(config.load()["alert_on"], config.DEFAULTS["alert_on"])
 
 
+class AboutTests(unittest.TestCase):
+    def test_what_the_about_tab_offers_after_a_check(self):
+        newer = settings.update.Release("99.0.0", settings.update.release_page("99.0.0"))
+        same = settings.update.Release(settings.__version__, "page")
+        self.assertEqual(settings.update_offer(None, "GitHub returned 503", False),
+                         ("Could not check for updates: GitHub returned 503.", "Try again", "check"))
+        self.assertEqual(settings.update_offer(same, None, True)[1:], ("Check again", "check"))
+        text, button, action = settings.update_offer(newer, None, True)
+        self.assertEqual((button, action), ("Update to version 99.0.0", "install"))
+        self.assertIn("settings and sign-in stay", text)
+        self.assertEqual(settings.update_offer(newer, None, False),  # Mac, portable or source copy
+                         ("Version 99.0.0 is available.", "Download version 99.0.0", "download"))
+
+
 @unittest.skipUnless(os.environ.get("GCHAT_UI_TESTS") == "1", "opens a real window; set GCHAT_UI_TESTS=1")
 class SettingsWindowTests(unittest.TestCase):
+    def test_about_tab_shows_the_version_checks_and_updates_in_one_click(self):
+        import time
+        import tkinter as tk
+
+        newer = settings.update.Release("99.0.0", settings.update.release_page("99.0.0"), "url", "sha")
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 5
+            while not condition() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.02)
+            self.assertTrue(condition())
+
+        with mock.patch("gchat_notifier.auth.load_credentials", return_value=None), \
+             mock.patch.object(settings.update, "latest", return_value=newer) as latest, \
+             mock.patch.object(settings.update, "can_install", return_value=True), \
+             mock.patch.object(settings.update, "install_release",
+                               side_effect=settings.update.UpdateError("The download stopped (Timeout)")) as install:
+            root = tk.Tk()
+            try:
+                window = settings.SettingsWindow(root, cfg(), about=True)
+                root.update()
+                tabs = window.tabs
+                self.assertEqual(tabs.select(), str(window.about_tab))  # opened at About
+                texts = [w.cget("text") for w in window.about_tab.winfo_children() if isinstance(w, tk.ttk.Label)]
+                self.assertIn(f"Version {settings.__version__}", texts)
+                wait_for(lambda: window.update_button.cget("text") == "Update to version 99.0.0")  # checked by itself
+                latest.assert_called_once_with()
+                self.assertEqual(window.news_link.cget("text"), "What's new in version 99.0.0")
+                with self.assertLogs(settings.log, "WARNING"):
+                    window.update_button.invoke()
+                    wait_for(lambda: window.update_button.cget("text") == "Try again")
+                install.assert_called_once_with(newer)
+                self.assertEqual(window.update_label.cget("text"), "The download stopped (Timeout).")
+                tabs.select(0)
+                root.update()
+                tabs.select(window.about_tab)  # shown again: no second check of its own
+                root.update()
+                latest.assert_called_once_with()
+            finally:
+                root.destroy()
+
+    def test_about_tab_waits_for_a_click_when_daily_checks_are_off(self):
+        import time
+        import tkinter as tk
+
+        quiet = {**cfg(), "check_for_updates": False}
+        with mock.patch("gchat_notifier.auth.load_credentials", return_value=None), \
+             mock.patch.object(settings.update, "latest") as latest:
+            root = tk.Tk()
+            try:
+                window = settings.SettingsWindow(root, quiet, about=True)
+                root.update()
+                latest.assert_not_called()  # nothing is sent to GitHub until you ask
+                self.assertEqual(window.update_button.cget("text"), "Check for updates")
+                latest.side_effect = ValueError("odd answer")  # something unforeseen
+                with self.assertLogs(settings.log, "ERROR"):
+                    window.update_button.invoke()
+                    deadline = time.monotonic() + 5
+                    while window.update_button.cget("text") != "Try again" and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(0.02)
+                self.assertEqual(window.update_label.cget("text"),  # not stuck on "Asking GitHub…"
+                                 "Could not check for updates: something went wrong (ValueError).")
+            finally:
+                root.destroy()
+
     def test_options_follow_choices_and_save_writes_the_file(self):
         import tkinter as tk
 

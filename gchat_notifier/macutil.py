@@ -100,6 +100,11 @@ def acquire_single_instance(name: str = TRAY_LOCK):
     return handle
 
 
+def release_single_instance(handle) -> None:
+    """Let go of a lock from acquire_single_instance before the process ends."""
+    handle.close()
+
+
 def lock_holder(name: str) -> int | None:
     """The pid of the other running copy that holds lock `name`, else None (an old file left
     behind by a copy that ended does not count: its lock went with it)."""

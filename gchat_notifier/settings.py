@@ -11,13 +11,13 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import queue
 import threading
 import tkinter as tk
-import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from . import auth, config
+from . import __version__, auth, config, osutil, update
 from .calendar_watch import CALENDAR_SCOPE
 from .client_file import check_client_file, link_client_file, linked_client_id  # noqa: F401 (re-exported)
 from .mail import GMAIL_SCOPE
@@ -25,7 +25,8 @@ from .mail import GMAIL_SCOPE
 log = logging.getLogger(__name__)
 
 TITLE = f"{config.DISPLAY_NAME} – Settings"
-SETUP_GUIDE_URL = "https://github.com/deepankar17/gworkspace-heads-up-notifier#set-up-google-once-about-10-minutes"
+PROJECT_URL = f"https://github.com/{update.REPO}"
+SETUP_GUIDE_URL = f"{PROJECT_URL}#set-up-google-once-about-10-minutes"
 # On/off settings shown as checkboxes; the form uses the config keys themselves.
 BOOL_KEYS = ("mentions_include_direct_messages", "mentions_include_all", "notify_bots", "respect_space_settings",
              "skip_when_chat_focused", "email_alerts", "email_include_cc", "calendar_alerts", "calendar_invites",
@@ -105,10 +106,28 @@ def account_text(client_linked: bool, creds, email: str | None = None) -> str:
     return f"Signed in{' as ' + email if email else ''}. Chat ✓  {extras}"
 
 
+def update_offer(release: update.Release | None, error: str | None, installable: bool) -> tuple[str, str, str]:
+    """After a check: what the About tab says, its button's text, and what the button does next
+    ("check" again, "install" in one click, or "download" from the release page)."""
+    if release is None:
+        return f"Could not check for updates: {error}.", "Try again", "check"
+    if not update.is_newer(release.version):
+        return "You have the latest version.", "Check again", "check"
+    if installable:
+        return (f"Version {release.version} is available. Updating closes this window and restarts the "
+                "app; your settings and sign-in stay.", f"Update to version {release.version}", "install")
+    return f"Version {release.version} is available.", f"Download version {release.version}", "download"
+
+
 # ------------------------------------------------------------------ window
 
+def _opens(widget, url: str) -> None:
+    """A click on widget opens url in the browser (a later call replaces the page)."""
+    widget.bind("<Button-1>", lambda _e: osutil.open_in_browser(url))
+
+
 class SettingsWindow:
-    def __init__(self, root, cfg: dict):
+    def __init__(self, root, cfg: dict, about: bool = False):
         self.root, self.cfg = root, cfg
         root.title(TITLE)
         root.resizable(False, False)
@@ -119,12 +138,18 @@ class SettingsWindow:
             self.vars[key].trace_add("write", lambda *_: self._sync())
         self._groups: dict[str, list] = {}
         self._emails: dict[str, str] = {}  # refresh token -> account email, fetched once
+        self._from_workers: queue.SimpleQueue = queue.SimpleQueue()  # see _later()
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=12, pady=(12, 6))
         self._account(tabs)
         self._alerts(tabs)
         self._banners(tabs)
+        self._about(tabs)
+        self.tabs = tabs
+        tabs.bind("<<NotebookTabChanged>>", self._about_shown)  # unbound by the first check
+        if about:
+            tabs.select(self.about_tab)
 
         bar = ttk.Frame(root)
         bar.pack(fill="x", padx=12, pady=(0, 12))
@@ -136,6 +161,7 @@ class SettingsWindow:
         root.bind("<Escape>", lambda _e: root.destroy())
         self._sync()
         root.after_idle(self.refresh_account)  # paint first; reading the token takes a moment
+        self._run_later()
 
     # ---------------------------------------------------------------- layout helpers
 
@@ -148,6 +174,13 @@ class SettingsWindow:
     @staticmethod
     def _heading(parent, text: str, first: bool = False):
         ttk.Label(parent, text=text, font=HEADING_FONT).pack(anchor="w", pady=(0 if first else 12, 4))
+
+    @staticmethod
+    def _link(parent, text: str = "", url: str = ""):
+        link = ttk.Label(parent, text=text, foreground=LINK, cursor="hand2")
+        if url:
+            _opens(link, url)
+        return link
 
     def _check(self, parent, key: str, text: str, indent: int = 0, group: str | None = None):
         box = ttk.Checkbutton(parent, text=text, variable=self.vars[key])
@@ -183,9 +216,7 @@ class SettingsWindow:
         self.client_label = ttk.Label(row, text="")
         self.client_label.pack(side="left")
         ttk.Button(row, text="Choose client file…", command=self.choose_client).pack(side="right")
-        guide = ttk.Label(tab, text="How to create it (set-up guide)", foreground=LINK, cursor="hand2")
-        guide.pack(anchor="w", pady=(6, 0))
-        guide.bind("<Button-1>", lambda _e: webbrowser.open(SETUP_GUIDE_URL))
+        self._link(tab, "How to create it (set-up guide)", SETUP_GUIDE_URL).pack(anchor="w", pady=(6, 0))
 
         self._heading(tab, "2. Sign in")
         self.signin_label = ttk.Label(tab, text="", wraplength=470, justify="left")
@@ -253,6 +284,20 @@ class SettingsWindow:
         self._check(tab, "check_for_updates", "Tell me when a new version is out (checked once a day)")
         self._entry_row(tab, "poll", "Check for new messages every", "seconds", 5)
 
+    def _about(self, tabs):
+        tab = self.about_tab = self._tab(tabs, "About")
+        self._heading(tab, config.DISPLAY_NAME, first=True)
+        ttk.Label(tab, text=f"Version {__version__}").pack(anchor="w")
+        self._link(tab, "What's new in this version", update.release_page(__version__)).pack(anchor="w", pady=(6, 0))
+        self._link(tab, "Help and source code on GitHub", PROJECT_URL).pack(anchor="w", pady=(2, 0))
+        self._heading(tab, "Updates")
+        self.update_label = ttk.Label(tab, wraplength=470, justify="left", text=(
+            "Look for a newer version on GitHub." if not self.cfg["check_for_updates"] else ""))
+        self.update_label.pack(anchor="w")
+        self.news_link = self._link(tab)  # the newer release, once one is found
+        self.update_button = ttk.Button(tab, text="Check for updates", command=self.check_for_update)
+        self.update_button.pack(anchor="w", pady=(8, 0))
+
     def _sync(self) -> None:
         """Enable the options that apply to the current choices."""
         v = self.vars
@@ -288,7 +333,7 @@ class SettingsWindow:
             return
         if email:
             self._emails[creds.refresh_token] = email
-            self.root.after(0, lambda: self.signin_label.configure(text=account_text(client_linked, creds, email)))
+            self._later(lambda: self.signin_label.configure(text=account_text(client_linked, creds, email)))
 
     def choose_client(self) -> None:
         path = filedialog.askopenfilename(parent=self.root, title="Choose the OAuth client file",
@@ -303,6 +348,89 @@ class SettingsWindow:
         self.message.configure(text="")
         self.refresh_account()
 
+    def _later(self, fn) -> None:
+        """From a worker thread: run fn on the Tk thread. Tk itself is never touched from another
+        thread; the Tk thread picks fn up within 100 ms (nothing happens if the window has closed)."""
+        self._from_workers.put(fn)
+
+    def _run_later(self) -> None:
+        while True:
+            try:
+                fn = self._from_workers.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:  # one bad step must not stop the window hearing from the others
+                log.exception("settings window step failed")
+        self.root.after(100, self._run_later)
+
+    def _about_shown(self, _event=None) -> None:
+        if self.cfg["check_for_updates"] and self.tabs.select() == str(self.about_tab):
+            self.check_for_update()
+
+    def _busy(self, text: str) -> None:
+        """The About tab is checking or downloading: say what, and the button waits."""
+        self.update_label.configure(text=text, foreground="")
+        self.news_link.pack_forget()
+        self.update_button.state(["disabled"])
+
+    def _show_update(self, text: str, button: str, command, colour: str, news: update.Release | None) -> None:
+        """The About tab after a check or a failed update: what it found, and what the button does next."""
+        self.update_label.configure(text=text, foreground=colour)
+        if news is None:
+            self.news_link.pack_forget()
+        else:
+            _opens(self.news_link, news.page)
+            self.news_link.configure(text=f"What's new in version {news.version}")
+            self.news_link.pack(anchor="w", pady=(4, 0), before=self.update_button)
+        self.update_button.configure(text=button, command=command)
+        self.update_button.state(["!disabled"])
+
+    def check_for_update(self) -> None:
+        self.tabs.unbind("<<NotebookTabChanged>>")  # checked once: showing the tab again does not ask again
+        self._busy("Asking GitHub for the newest version…")
+
+        def run():
+            try:
+                release, error = update.latest(), None
+                installable = update.can_install(release)
+            except update.UpdateError as exc:
+                release, error, installable = None, str(exc), False
+            except Exception as exc:  # anything unforeseen: never leave "Asking GitHub…" up for good
+                log.exception("update check failed")
+                release, error, installable = None, f"something went wrong ({exc.__class__.__name__})", False
+            self._later(lambda: self._offer(release, error, installable))
+
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _offer(self, release, error, installable: bool) -> None:
+        text, button, action = update_offer(release, error, installable)
+        command = {"check": self.check_for_update,
+                   "install": lambda: self.install_update(release),
+                   "download": lambda: osutil.open_in_browser(release.page)}[action]
+        self._show_update(text, button, command, ERROR if release is None else "",
+                          news=release if action == "install" else None)
+
+    def install_update(self, release: update.Release) -> None:
+        """One click: download, check and start the installer. It closes this window and the tray
+        app, updates, and starts the new version; a failure is said here."""
+        self._busy(f"Downloading version {release.version}. This window closes and the app "
+                   "restarts by itself in a minute.")
+
+        def run():
+            try:
+                update.install_release(release)
+            except update.UpdateError as exc:
+                log.warning("update to %s failed: %s", release.version, exc)
+                reason = f"{exc}."  # exc itself is gone once this block ends
+                self._later(lambda: self._show_update(reason, "Try again", lambda: self.install_update(release),
+                                                      ERROR, news=release))
+            else:
+                log.info("installer for version %s started", release.version)
+
+        threading.Thread(target=run, name="update", daemon=True).start()
+
     def _in_background(self, work, name: str) -> None:
         """Run a network step off the Tk thread; show its error (if any) and refresh after."""
         def run():
@@ -311,7 +439,7 @@ class SettingsWindow:
                 error = ""
             except auth.SignInError as exc:
                 error = str(exc)
-            self.root.after(0, lambda: (self.message.configure(text=error), self.refresh_account()))
+            self._later(lambda: (self.message.configure(text=error), self.refresh_account()))
 
         threading.Thread(target=run, name=name, daemon=True).start()
 
@@ -340,7 +468,6 @@ def run_window(name: str, title: str, build) -> int:
     brings the first forward), the bell as its icon. build(root) fills the Tk root."""
     from PIL import ImageTk
 
-    from . import osutil
     from .icons import app_icon
 
     instance = osutil.acquire_single_instance(name)
@@ -358,5 +485,6 @@ def run_window(name: str, title: str, build) -> int:
     return 0
 
 
-def run(cfg: dict) -> int:
-    return run_window("Local\\gchat-notifier-settings", TITLE, lambda root: SettingsWindow(root, cfg))
+def run(cfg: dict, about: bool = False) -> int:
+    """about: open at the About tab (if Settings is open already, it comes forward as it is)."""
+    return run_window("Local\\gchat-notifier-settings", TITLE, lambda root: SettingsWindow(root, cfg, about))

@@ -72,6 +72,12 @@ class AppTests(unittest.TestCase):
         self.assertIn("Watching 3 spaces", texts)
         self.assertIn("Open Google Chat", texts)
 
+    def test_about_item_opens_settings_at_its_about_tab(self):
+        about = next(i for i in self.app._menu().items if i.text == "About…")
+        with mock.patch.object(self.app, "_spawn_window") as spawn:
+            about(self.app.icon)
+        spawn.assert_called_once_with("--about", self.app.wake.set)  # applies what was saved there, like Settings
+
     def test_email_sign_in_item_follows_flag_not_wording(self):
         def visible_texts():
             return [i.text for i in self.app._menu().items if i.visible]
@@ -546,11 +552,20 @@ class AppTests(unittest.TestCase):
     def test_unforeseen_or_os_errors_never_leave_updating_up(self):
         self.app.popups = mock.Mock(count=0)
         for error in (ValueError("odd"), PermissionError(13, "Access is denied")):
-            with mock.patch.object(app_mod.update, "download", side_effect=error), self.assertLogs(app_mod.log, "ERROR"):
+            with mock.patch.object(app_mod.update, "download", side_effect=error), \
+                 self.assertLogs(app_mod.update.log, "ERROR"):  # the whole traceback, where it is put in words
                 self.app._install_update(self.newer())
             self.assertEqual(self.banner()[0][:2], ("The update did not work", "The installer could not be saved or "
                              f"started ({error.__class__.__name__}). Click here to download it yourself."))
             self.assertFalse(self.app._updating.locked())
+
+    def test_an_update_already_running_in_settings_is_not_a_failure(self):
+        self.app.popups = mock.Mock(count=0)
+        with mock.patch.object(app_mod.update, "install_release",
+                               side_effect=app_mod.update.UpdateBusy("An update is already running")):
+            self.app._install_update(self.newer())
+        self.assertEqual(self.banner()[0][0], "Updating to version 9.0.0")  # still true: no "did not work"
+        self.assertFalse(self.app._updating.locked())
 
     def test_no_new_offer_over_the_updating_banner(self):
         with self.app._updating:  # downloading

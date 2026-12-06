@@ -33,6 +33,7 @@ DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"  # the only pl
 SETUP_ASSET = f"{config.FILE_NAME}Setup.exe"
 DOWNLOAD_DIR = config.APP_DIR / "update"
 VERSION_FILE = config.APP_DIR / "version.txt"  # the version that ran last: "Updated to …" once
+UPDATE_LOCK = "Local\\gchat-notifier-update"  # held while one copy of the app downloads and starts an update
 MAX_SETUP_BYTES = 300 * 1024 * 1024
 TIMEOUT = 30
 HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": f"{config.FILE_NAME}/{__version__}"}
@@ -42,6 +43,10 @@ _SHA256 = re.compile(r"sha256:([0-9a-f]{64})")
 
 class UpdateError(Exception):
     """Why a check or an update did not work, in words for a banner (a sentence, without its full stop)."""
+
+
+class UpdateBusy(UpdateError):
+    """Another copy of the app (the tray, or Settings) is updating already."""
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,29 @@ def run_installer(setup: Path, startup: bool) -> None:
     startup: keep starting at sign-in (the installer's /quiet would otherwise turn it on)."""
     args = [str(setup), "/quiet"] + ([] if startup else ["/nostartup"])
     subprocess.Popen(args, cwd=str(setup.parent), close_fds=True, **osutil.POPEN_DETACHED)
+
+
+def install_release(release: Release) -> None:
+    """Download the installer, check it and start it: it closes every copy of this app (the tray
+    and its windows), updates and starts the new version. Only where can_install(release).
+    One download at a time across the tray and Settings (each may start one). Every failure is
+    an UpdateError, in words for the user."""
+    lock = None
+    try:
+        lock = osutil.acquire_single_instance(UPDATE_LOCK)
+        if lock is None:
+            raise UpdateBusy("An update is already running")
+        setup = download(release)
+        from . import install  # Windows only, like can_install()
+        run_installer(setup, startup=install.STARTUP_LNK.exists())
+    except UpdateError:
+        raise
+    except Exception as exc:  # saving or starting the installer, or anything unforeseen
+        log.exception("update to %s failed", release.version)
+        raise UpdateError(f"The installer could not be saved or started ({exc.__class__.__name__})") from exc
+    finally:  # also once the installer has started: one that dies early must not block the next try
+        if lock is not None:
+            osutil.release_single_instance(lock)
 
 
 def clean_downloads() -> None:

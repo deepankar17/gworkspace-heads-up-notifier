@@ -46,9 +46,15 @@ _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 def acquire_single_instance(name: str = "Local\\gchat-notifier-tray"):
     """Returns a handle to keep alive, or None if another copy is already running."""
     handle = _kernel32.CreateMutexW(None, False, name)
-    if not handle or ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
+    if handle and ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
+        _kernel32.CloseHandle(handle)  # ours to close: kept open, it would hold the lock in this process too
         return None
-    return handle
+    return handle or None
+
+
+def release_single_instance(handle) -> None:
+    """Let go of a lock from acquire_single_instance before the process ends."""
+    _kernel32.CloseHandle(handle)
 
 
 # Windows tools by full path: a bare name may be looked up in the current folder first.
