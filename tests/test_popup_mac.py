@@ -155,15 +155,28 @@ class MacBannerTests(unittest.TestCase):
         self.assertNotIn(card, self.mgr._cards)
 
     def test_a_nudge_shakes_once_and_leaves_an_orange_border(self):
+        from gchat_notifier import popup
         card = self.show("nudge")
         card.hover(True)
         self.assertTrue(card.hovered)  # being read: the nudge clock waits
         card.hover(False)
         self.assertFalse(card.hovered)
-        x = card.panel.frame().origin.x
+        deadline = time.monotonic() + 3  # the slide-in also moves it: let it finish first
+        while card.panel.alphaValue() < 0.9695 and time.monotonic() < deadline:  # last step: 0.97
+            pump(0.1)
+        place, seen = card._place, []
+
+        def place_and_look(px, py):  # where macOS really put it, step by step
+            place(px, py)
+            seen.append(card.panel.frame().origin.x)
+
+        card._place = place_and_look
         self.mgr._nudge(card)
-        pump(0.5)
-        self.assertEqual(card.panel.frame().origin.x, x)  # shook and came back
+        deadline = time.monotonic() + 3  # the shake's timers run slower on a busy CI machine
+        while len(seen) < len(popup.SHAKE) and time.monotonic() < deadline:
+            pump(0.1)
+        # It shook, step by step, and came back to its place in the stack.
+        self.assertEqual(seen, [card._x + dx for dx in popup.SHAKE])
         self.assertEqual(card.view.layer().borderWidth(), 2.0)  # the orange border
         self.mgr.clear_all()
         pump(0.3)
