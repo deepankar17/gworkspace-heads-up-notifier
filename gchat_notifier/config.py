@@ -90,6 +90,9 @@ DEFAULTS: dict = {
     # banners while you present, share your screen or run a full-screen app
     "show_while_presenting": {kind: False for kind in KINDS},
     "sound": True,
+    # A banner left alone (one that stays until you act) shakes once and turns orange every N
+    # minutes, until you click, close, snooze or park it. 0: never.
+    "nudge_minutes": 5,
     # Ask GitHub once a day whether a newer version is out (a banner offers it; nothing installs by itself).
     "check_for_updates": True,
     # Alerts from bots (Jira, Jenkins...) too.
@@ -163,7 +166,7 @@ def load() -> dict:
 
 
 _CHOICES = {"alert_on": ("mentions", "all"), "popup_position": ("top-right", "windows")}
-MINIMUM = {"poll_seconds": 5, "readstate_every_polls": 1, "seed_unread_days": 0,
+MINIMUM = {"nudge_minutes": 0, "poll_seconds": 5, "readstate_every_polls": 1, "seed_unread_days": 0,
            "seed_unread_max_spaces": 0, "calendar_refresh_seconds": 15}
 
 

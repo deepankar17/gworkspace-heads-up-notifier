@@ -729,7 +729,9 @@ class AppTests(unittest.TestCase):
         self.settings_written(alert_on="all", sound=False)
         self.assertIs(self.app.cfg, cfg)  # same dict: the watchers see the change
         self.assertEqual(self.app.cfg["alert_on"], "all")
-        self.app.popups.configure.assert_called_once_with(False)
+        self.app.popups.configure.assert_called_once_with(False, 5)
+        self.settings_written(alert_on="all", sound=False, nudge_minutes=0)  # nudges off, at once too
+        self.assertEqual(self.app.popups.configure.call_args.args, (False, 0))
         self.assertIs(self.app.watcher, watcher)  # no reconnect needed
 
     def test_turning_a_source_off_reconnects_but_new_reminder_times_do_not(self):

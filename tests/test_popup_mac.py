@@ -154,6 +154,20 @@ class MacBannerTests(unittest.TestCase):
         pump(1.6)
         self.assertNotIn(card, self.mgr._cards)
 
+    def test_a_nudge_shakes_once_and_leaves_an_orange_border(self):
+        card = self.show("nudge")
+        card.hover(True)
+        self.assertTrue(card.hovered)  # being read: the nudge clock waits
+        card.hover(False)
+        self.assertFalse(card.hovered)
+        x = card.panel.frame().origin.x
+        self.mgr._nudge(card)
+        pump(0.5)
+        self.assertEqual(card.panel.frame().origin.x, x)  # shook and came back
+        self.assertEqual(card.view.layer().borderWidth(), 2.0)  # the orange border
+        self.mgr.clear_all()
+        pump(0.3)
+
     def test_app_notices_have_the_bell_and_new_icons_reach_new_banners(self):
         from PIL import Image
 

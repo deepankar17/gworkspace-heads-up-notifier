@@ -56,6 +56,9 @@ banner closes on its own.
 - **Banners that wait for you** in the top-right corner, newest on top, each with its app's
   icon. Up to four show at once; more wait behind a "+N more · Clear all" bar.
 - **One click opens the message.** ✕ dismisses it.
+- **A nudge if you leave one alone.** Every 5 minutes (your choice, or never) a banner on
+  screen that is still waiting for you shakes once and its border turns orange. Not while you
+  present.
 - **Snooze** for 5 minutes, 15 minutes or 1 hour, and it comes back (unless you read it
   in the meantime).
 - **Park** it for later: a snooze with no end. It leaves the screen and waits in your

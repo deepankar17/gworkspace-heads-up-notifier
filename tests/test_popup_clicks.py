@@ -71,6 +71,30 @@ class BannerClickTests(unittest.TestCase):
     def label(self, card, text):
         return self.run_in_tk(lambda: _find(card.top, text))
 
+    def test_a_nudge_shakes_once_and_leaves_an_orange_border(self):
+        import ctypes
+        from ctypes import wintypes
+
+        card = self.show("nudge")
+        x = card._x
+        self.assertLess(abs(card.nudge_from - time.time()), 5)  # left alone since it showed
+        place, seen = card._place, []
+
+        def place_and_look(px, py):  # where Windows really put it, step by step
+            place(px, py)
+            rect = wintypes.RECT()
+            ctypes.windll.user32.GetWindowRect(wintypes.HWND(card._hwnd), ctypes.byref(rect))
+            seen.append(rect.left)
+
+        card._place = place_and_look
+        self.run_in_tk(lambda: self.mgr._nudge(card))
+        time.sleep(len(popup.SHAKE) * popup.SHAKE_STEP_MS / 1000 + 0.3)
+        self.assertEqual(len(seen), len(popup.SHAKE))
+        self.assertNotEqual(min(seen), max(seen))  # it shook
+        self.assertEqual(seen[-1], x)  # and came back
+        self.assertEqual(self.run_in_tk(lambda: card.top.cget("bg")), popup.NUDGE_COLOUR)
+        self.clear()
+
     def test_cross_closes_without_opening(self):
         self.opened.clear()
         card = self.show("cross")

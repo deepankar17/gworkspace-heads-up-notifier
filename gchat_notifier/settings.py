@@ -44,6 +44,7 @@ def form_values(cfg: dict) -> dict:
             "popup_position": cfg["popup_position"],
             "minutes": ", ".join(str(m) for m in cfg["calendar_reminder_minutes"]),
             "poll": str(int(cfg["poll_seconds"])),
+            "nudge": str(int(cfg["nudge_minutes"])),
             **_kind_values(cfg)}
 
 
@@ -85,6 +86,7 @@ def apply_form(cfg: dict, form: dict) -> dict:
     out["show_text"] = {k: bool(form[f"text.{k}"]) for k in config.KINDS}
     out["show_while_presenting"] = {k: bool(form[f"present.{k}"]) for k in config.KINDS}
     out["poll_seconds"] = _number(form["poll"], config.MINIMUM["poll_seconds"], 300, "Check every (seconds)")
+    out["nudge_minutes"] = _number(form["nudge"], 0, 120, "Nudge a banner I leave alone every (minutes)")
     return config._validate(out)  # sorts the minutes, guards the choices
 
 
@@ -246,6 +248,8 @@ class SettingsWindow:
             "app.")).pack(anchor="w", pady=(6, 0))
         self._heading(tab, "Other")
         self._check(tab, "sound", "Play a sound")
+        self._entry_row(tab, "nudge", "Nudge a banner I leave alone every", "minutes (0: never)", 4,
+                        group="banners")
         self._check(tab, "check_for_updates", "Tell me when a new version is out (checked once a day)")
         self._entry_row(tab, "poll", "Check for new messages every", "seconds", 5)
 

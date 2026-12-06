@@ -8,6 +8,8 @@ are our own borderless Tk windows:
 * up to MAX_VISIBLE show at once, newest on top; older ones wait behind a
   "+N more / Clear all" bar and move up as you clear the ones in front;
 * reading a conversation in Chat closes its banners (clear_group);
+* a banner you leave alone gets a nudge every few minutes (Settings): it shakes once and
+  its border turns orange, until you act on it;
 * Snooze puts a banner away for 5 min, 15 min or 1 hour; it comes back with the sound
   unless it was cleared meanwhile (message read, meeting reminder replaced or over);
 * they never take keyboard focus and follow the Windows light/dark setting;
@@ -40,6 +42,9 @@ BASE_W, BASE_H, BASE_GAP, BASE_MARGIN, BASE_BAR_H = 360, 84, 10, 14, 34
 IDLE_TICK_MS, BUSY_TICK_MS = 500, 100
 SNOOZE_CHOICES = (("5 min", 5), ("15 min", 15), ("1 hour", 60))  # (link text, minutes)
 SNOOZE_FONT = ("Segoe UI Semibold", 8)
+NUDGE_COLOUR = "#ff8a00"  # the border of a banner you have left alone
+SHAKE = (8, -8, 6, -6, 3, -3, 0)  # one nudge: sideways offsets in design pixels, SHAKE_STEP_MS apart
+SHAKE_STEP_MS = 35
 
 if not MAC:  # the Tk + Win32 window system; macOS: popup_mac.py
     import ctypes
@@ -190,12 +195,13 @@ def _palette(dark: bool) -> dict:
 class PopupManager:
     """Owns a Tk thread; show() and clear_group() may be called from any thread."""
 
-    def __init__(self, on_click, sound: bool = True, icon_images: dict | None = None, hold=None, on_park=None):
+    def __init__(self, on_click, sound: bool = True, icon_images: dict | None = None, hold=None, on_park=None,
+                 nudge_minutes: float = 0):
         self._on_click = on_click
         self._on_park = on_park  # on_park(banner): keep it in the Parked list; None: no Park link
         # hold(banner): True while a banner must wait (alerts paused); asked in the Tk thread
         self._hold = hold or (lambda banner: False)
-        self.configure(sound)
+        self.configure(sound, nudge_minutes)
         # PIL image per alert source ("chat", "mail", "calendar"), made into Tk photos in the Tk thread
         self._icon_images = dict(icon_images or {})
         self._queue: queue.Queue = queue.Queue()
@@ -258,9 +264,10 @@ class PopupManager:
                                         action=action)))
         return True
 
-    def configure(self, sound: bool) -> None:
-        """Sound on or off, from Settings."""
+    def configure(self, sound: bool, nudge_minutes: float) -> None:
+        """From Settings: sound on or off; nudge a banner left alone every N minutes (0: never)."""
         self._sound = sound
+        self._nudge_every = max(0.0, float(nudge_minutes)) * 60
 
     def clear_group(self, group: str) -> None:
         if not self.failed and group:
@@ -346,9 +353,12 @@ class PopupManager:
         # Oldest first: what already waited, snoozes now due, then the new arrivals.
         candidates, before = self._held + self._snoozed.pop_due(time.time()) + arrivals, len(self._held)
         presenting = functools.cache(quiet_now)  # asked at most once a tick, only when needed
+
+        def must_wait(b: Banner) -> bool:
+            return self._hold(b) or (not b.while_presenting and presenting())
+
         try:
-            arrivals, self._held = split_held(
-                candidates, lambda b: self._hold(b) or (not b.while_presenting and presenting()))
+            arrivals, self._held = split_held(candidates, must_wait)
         except Exception:  # a failing check never costs banners: show them
             log.exception("held banners not checked")
             arrivals, self._held = candidates, []
@@ -360,8 +370,43 @@ class PopupManager:
                 self._add([with_current_lead(b, now) for b in arrivals])
         except Exception:
             log.exception("banner update failed")
+        try:  # never while you present, not even a kind that may show then
+            self._nudge_left_alone(time.time(), lambda b: self._hold(b) or presenting())
+        except Exception:
+            log.exception("nudge failed")
         # Banners can only steal focus while they exist; tick slowly when none are up.
         self._after(BUSY_TICK_MS if self._cards or self._bar else IDLE_TICK_MS, self._drain)
+
+    def _nudge_left_alone(self, now: float, quiet) -> None:
+        """Each alert that stays until you act gets one nudge per interval while it is left alone:
+        not the app's own notices, not one under the pointer (being read), and not while you
+        present or alerts are paused (that interval is skipped, not saved up)."""
+        every = self._nudge_every
+        if not every:
+            return
+        for card in list(self._cards):
+            if card._closing or card.banner.seconds > 0 or card.banner.source == "app":
+                continue
+            if card.hovered:
+                card.nudge_from = now
+            if now - card.nudge_from < every:
+                continue
+            card.nudge_from = now
+            if not quiet(card.banner):
+                log.debug("banner nudged")
+                self._nudge(card)
+
+    def _nudge(self, card) -> None:
+        """One nudge: the card's border turns orange (until you act on it) and it shakes once,
+        through the same _place hook the slide-in uses."""
+        card.mark_left_alone()
+        for step, dx in enumerate(SHAKE):
+            self._after(step * SHAKE_STEP_MS, functools.partial(self._shake_to, card, self._px(dx)))
+
+    @staticmethod
+    def _shake_to(card, dx: int) -> None:
+        if not (card._gone or card._closing):
+            card._place(card._x + dx, card._y)
 
     def _px(self, value: float) -> int:
         return int(round(value * self.scale))
@@ -529,9 +574,15 @@ class _Card(_Window):
         self.banner = banner
         self._timer = None
         self._closing = False
+        self.nudge_from = time.time()  # left alone since: on screen now
+        self.hovered = False  # the pointer is on it: being read, so not left alone
 
-        inner = tk.Frame(self.top, bg=p["bg"], padx=px(12), pady=px(10))
+        # The border is the toplevel's colour around the inner frame; the inner frame's own ring
+        # is the background colour, so it shows only when a nudge turns both orange (2 px).
+        inner = tk.Frame(self.top, bg=p["bg"], padx=px(12), pady=px(10), highlightthickness=1,
+                         highlightbackground=p["bg"], highlightcolor=p["bg"])
         inner.pack(fill="both", expand=True, padx=1, pady=1)
+        self._inner = inner
         photo = mgr._photos.get(banner.source) or mgr._photos.get("chat")
         if photo is not None:
             tk.Label(inner, image=photo, bg=p["bg"]).pack(side="left", anchor="n", padx=(0, px(10)))
@@ -567,12 +618,18 @@ class _Card(_Window):
         # stops there (before, the cross closed the banner and then opened the conversation).
         self.top.bind("<Button-1>", lambda _e: mgr._clicked(self))
         close_btn.bind("<Button-1>", self._close_clicked)
-        if banner.seconds > 0:  # same reason: children's Enter/Leave reach the toplevel too
-            self.top.bind("<Enter>", self._hover_on)
-            self.top.bind("<Leave>", self._hover_off)
+        # Same reason: children's Enter/Leave reach the toplevel too.
+        self.top.bind("<Enter>", self._hover_on)
+        self.top.bind("<Leave>", self._hover_off)
         self.top.configure(cursor="hand2")  # children without their own cursor use it
         self._finish()
         self._start_timer()
+
+    def mark_left_alone(self) -> None:
+        """An orange border, until you act on the banner."""
+        if not self._gone:
+            self.top.configure(bg=NUDGE_COLOUR)
+            self._inner.configure(highlightbackground=NUDGE_COLOUR, highlightcolor=NUDGE_COLOUR)
 
     def _close_clicked(self, _event=None) -> str:
         self.close()
@@ -593,6 +650,7 @@ class _Card(_Window):
             self._timer = self.top.after(int(self.banner.seconds * 1000), self.close)
 
     def _hover_on(self, _event=None) -> None:
+        self.hovered = True
         if self._timer:
             self.top.after_cancel(self._timer)
             self._timer = None
@@ -602,6 +660,7 @@ class _Card(_Window):
         under = str(self.top.winfo_containing(x, y) or "")
         if under == str(self.top) or under.startswith(str(self.top) + "."):
             return
+        self.hovered = False
         if not self._timer and not self._closing:
             self._start_timer()
 

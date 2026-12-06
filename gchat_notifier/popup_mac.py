@@ -21,8 +21,8 @@ import types
 from PIL import ImageColor
 
 from . import macutil
-from .popup import (BASE_BAR_H, BASE_H, BASE_W, SNOOZE_CHOICES, Banner, PopupManager, _palette, banner_label,
-                    demo_banners)
+from .popup import (BASE_BAR_H, BASE_H, BASE_W, NUDGE_COLOUR, SNOOZE_CHOICES, Banner, PopupManager, _palette,
+                    banner_label, demo_banners)
 from .watcher import clip
 
 log = logging.getLogger(__name__)
@@ -345,6 +345,8 @@ class _MacCard(_MacWindow):
         self.banner = banner
         self._timer = None
         self._closing = False
+        self.nudge_from = time.time()  # left alone since: on screen now
+        self.hovered = False  # the pointer is on it: being read, so not left alone
         self._foot: list = []  # the footer's links, replaced by the Snooze choices
         self.close_target = (parts["close"], self.close)
         self.foot_targets: list = []  # the footer's links, then (Snooze open) the row itself
@@ -402,7 +404,15 @@ class _MacCard(_MacWindow):
         if self.banner.seconds > 0:
             self._timer = _after(self.banner.seconds * 1000, self.close)
 
+    def mark_left_alone(self) -> None:
+        """An orange border, until you act on the banner."""
+        if not self._gone:
+            layer = self.view.layer()
+            layer.setBorderWidth_(2.0)
+            layer.setBorderColor_(_colour(NUDGE_COLOUR).CGColor())
+
     def hover(self, inside: bool) -> None:
+        self.hovered = inside
         if self.banner.seconds <= 0:
             return
         if inside and self._timer is not None:

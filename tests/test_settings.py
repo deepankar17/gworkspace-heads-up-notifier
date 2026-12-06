@@ -121,7 +121,8 @@ class FormTests(unittest.TestCase):
         form = settings.form_values(cfg())
         form.update({"alert_on": "mentions", "mentions_include_direct_messages": False, "mentions_include_all": False,
                      "stay.mail": False, "secs.mail": "20", "text.calendar": False, "present.calendar": True,
-                     "minutes": "1; 10, 10", "popup_position": "windows", "email_alerts": False, "poll": "30"})
+                     "minutes": "1; 10, 10", "popup_position": "windows", "email_alerts": False, "poll": "30",
+                     "nudge": "0"})
         new = settings.apply_form(cfg(), form)
         self.assertEqual((new["alert_on"], new["mentions_include_direct_messages"], new["mentions_include_all"]),
                          ("mentions", False, False))
@@ -130,13 +131,15 @@ class FormTests(unittest.TestCase):
         self.assertEqual(new["show_while_presenting"], {"chat_dm": False, "chat": False, "mail": False, "calendar": True})
         self.assertEqual(new["calendar_reminder_minutes"], [10, 1])
         self.assertEqual((new["popup_position"], new["email_alerts"], new["poll_seconds"]), ("windows", False, 30))
+        self.assertEqual(new["nudge_minutes"], 0)  # never
         form.update({"stay.mail": True, "secs.mail": "oops"})  # ignored while the banner stays
         self.assertEqual(settings.apply_form(cfg(), form)["banner_seconds"]["mail"], 0)
 
     def test_bad_numbers_are_refused_with_a_message(self):
         for key, value, word in (("minutes", "", "at least one"), ("minutes", "10, x", "whole number"),
                                  ("minutes", "2000", "between"), ("poll", "2", "between"),
-                                 ("secs.chat", "0", "between")):
+                                 ("secs.chat", "0", "between"), ("nudge", "-1", "between"),
+                                 ("nudge", "121", "between"), ("nudge", "soon", "whole number")):
             form = settings.form_values(cfg())
             form.update({key: value, "stay.chat": False})
             with self.subTest(key=key, value=value), self.assertRaises(ValueError) as caught:

@@ -119,7 +119,8 @@ class App:
                     sound=bool(cfg["sound"]),
                     icon_images=icons.banner_icons(cfg),
                     hold=self._holds_banner,
-                    on_park=self._park_banner)
+                    on_park=self._park_banner,
+                    nudge_minutes=cfg["nudge_minutes"])
                 if self.popups.failed:
                     self.popups = None
             except Exception as exc:
@@ -360,7 +361,7 @@ class App:
             return
         self.cfg.update(new)  # in place: the watchers share this dict, and it is never empty
         if self.popups:
-            self.popups.configure(bool(new["sound"]))
+            self.popups.configure(bool(new["sound"]), new["nudge_minutes"])
         changed = [s.config_key for s in self.sources.values() if new[s.config_key] != old[s.config_key]]
         if changed and self.watcher is not None:
             self._park()  # reconnect: sources follow their new on/off switches

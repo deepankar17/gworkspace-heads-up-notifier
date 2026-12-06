@@ -98,7 +98,8 @@ class HeldBannerTests(unittest.TestCase):
 
     def manager(self, paused=lambda b: False):
         mgr = popup.PopupManager.__new__(popup.PopupManager)  # no Tk thread: drive _drain by hand
-        mgr.failed, mgr._queue, mgr._hold = False, popup.queue.Queue(), paused
+        mgr.failed, mgr._queue, mgr._hold, mgr._nudge_every = False, popup.queue.Queue(), paused, 0
+        mgr.scale, mgr._after = 1.0, mock.Mock()  # a nudge's shake steps are only scheduled
         mgr._snoozed, mgr._held, mgr._cards, mgr._bar = SnoozeList(), [], [], None
         mgr.guard_focus, mgr.root, mgr._add, mgr._clear_stack = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
         return mgr
@@ -112,6 +113,78 @@ class HeldBannerTests(unittest.TestCase):
     def show(self, mgr, banner):
         mgr.show(banner.title, banner.body, banner.url, banner.group, banner.source,
                  while_presenting=banner.while_presenting)
+
+    def card(self, banner, since=0.0):
+        return mock.Mock(banner=banner, _closing=False, nudge_from=since, hovered=False)
+
+    def test_a_banner_left_alone_is_nudged_once_per_interval(self):
+        mgr = self.manager()
+        mgr.configure(False, nudge_minutes=5)
+        stays, closes_itself = self.card(self.chat), self.card(Banner("A", "", "u", "s2", seconds=10))
+        closing = self.card(self.mail)
+        closing._closing = True
+        mgr._cards = [stays, closes_itself, closing]
+        quiet = mock.Mock(return_value=False)
+        for now in (299, 300, 301, 599, 600):
+            mgr._nudge_left_alone(now, quiet)
+        self.assertEqual(stays.mark_left_alone.call_count, 2)  # at 5 and 10 minutes, not in between
+        closes_itself.mark_left_alone.assert_not_called()  # it goes away by itself
+        closing.mark_left_alone.assert_not_called()
+
+    def test_no_nudge_while_presenting_paused_or_turned_off(self):
+        mgr = self.manager()
+        mgr.configure(False, nudge_minutes=5)
+        card = self.card(self.chat)
+        mgr._cards = [card]
+        mgr._nudge_left_alone(300, lambda b: True)  # presenting: this one is skipped,
+        mgr._nudge_left_alone(301, lambda b: False)  # not saved up for when it ends
+        card.mark_left_alone.assert_not_called()
+        mgr._nudge_left_alone(600, lambda b: False)
+        card.mark_left_alone.assert_called_once()
+        mgr.configure(False, nudge_minutes=0)
+        mgr._nudge_left_alone(10_000, lambda b: False)
+        card.mark_left_alone.assert_called_once()
+
+    def test_no_nudge_for_the_apps_own_notices_or_one_being_read(self):
+        mgr = self.manager()
+        mgr.configure(False, nudge_minutes=5)
+        notice = self.card(Banner("You have the latest version", "", "u", "update", "app"))
+        read = self.card(self.chat)
+        read.hovered = True  # the pointer rests on it
+        mgr._cards = [notice, read]
+        mgr._nudge_left_alone(300, lambda b: False)
+        notice.mark_left_alone.assert_not_called()
+        read.mark_left_alone.assert_not_called()
+        read.hovered = False  # pointer gone: a full interval from then
+        mgr._nudge_left_alone(599, lambda b: False)
+        read.mark_left_alone.assert_not_called()
+        mgr._nudge_left_alone(600, lambda b: False)
+        read.mark_left_alone.assert_called_once()
+
+    def test_drain_nudges_only_when_not_presenting(self):
+        mgr = self.manager()
+        mgr.configure(False, nudge_minutes=1)
+        card = self.card(self.meeting, since=popup.time.time() - 120)  # may show while presenting,
+        mgr._cards = [card]
+        self.tick(mgr, presenting=True)
+        card.mark_left_alone.assert_not_called()  # but never shakes on a shared screen
+        card.nudge_from -= 120
+        self.tick(mgr, presenting=False)
+        card.mark_left_alone.assert_called_once()
+
+    def test_a_nudge_shakes_through_the_place_hook_and_ends_where_it_was(self):
+        mgr = self.manager()
+        mgr.scale, mgr._after = 2.0, lambda ms, fn: fn()  # run each step at once
+        card = mock.Mock(_gone=False, _closing=False, _x=100, _y=20)
+        mgr._nudge(card)
+        card.mark_left_alone.assert_called_once_with()
+        xs = [c.args[0] for c in card._place.call_args_list]
+        self.assertEqual(xs, [100 + 2 * dx for dx in popup.SHAKE])  # screen pixels
+        self.assertEqual(xs[-1], 100)
+        card._closing = True  # closed mid-shake: the rest of the steps do nothing
+        card._place.reset_mock()
+        mgr._nudge(card)
+        card._place.assert_not_called()
 
     def test_click_runs_the_banners_own_action_instead_of_opening_it(self):
         mgr = self.manager()
