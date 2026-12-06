@@ -64,6 +64,12 @@ class ParkedListTests(TempList):
         self.assertEqual({p.title: p.read for p in parked.load()}, {"chat": True, "mail": False})
         self.assertFalse(parked.mark_read_groups(["spaces/A", "spaces/Z"]))  # nothing new to mark
 
+    def test_nothing_new_to_mark_within_the_same_clock_tick(self):
+        parked.add(banner("chat", group="spaces/A"))
+        with mock.patch.object(parked.time, "time", return_value=5000.0):  # both calls in one tick
+            self.assertTrue(parked.mark_read_groups(["spaces/A"]))
+            self.assertFalse(parked.mark_read_groups(["spaces/A"]))
+
     def test_window_order_unread_first_newest_first(self):
         old, new, done = (parked.Parked("old", "", "u", parked_at=1.0), parked.Parked("new", "", "u", parked_at=3.0),
                           parked.Parked("done", "", "u", parked_at=5.0, read_at=6.0))

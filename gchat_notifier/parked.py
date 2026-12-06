@@ -147,15 +147,18 @@ def set_read(entry_id: str, read: bool) -> None:
 
 def mark_read_groups(groups) -> bool:
     """Conversations or emails read elsewhere: their unread parked items become read. True if any did."""
-    wanted, now = set(groups), time.time()
+    wanted, now, marked = set(groups), time.time(), False
 
     def change(entries):
+        nonlocal marked
         hits = [p for p in entries if not p.read and p.group and p.group in wanted]
         for p in hits:
             p.read_at = now
-        return bool(hits)
+        marked = bool(hits)
+        return marked
 
-    return any(p.read_at == now for p in _update(change))
+    _update(change)
+    return marked
 
 
 def remove(entry_ids) -> None:
