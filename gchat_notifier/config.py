@@ -30,6 +30,8 @@ else:
 INSTALL_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / FILE_NAME
 # Why the installer's last /quiet run failed (setup_main writes it, the app shows it once and removes it).
 SETUP_ERROR_FILE = APP_DIR / "setup-error.txt"
+# The tray's About… while Settings is open already: that window switches to its About tab and removes it.
+SHOW_ABOUT_FILE = APP_DIR / "show-about"
 CONFIG_FILE = APP_DIR / "config.json"
 CLIENT_SECRET_FILE = APP_DIR / "client_secret.json"
 # Windows: the token, DPAPI-encrypted (readable only by this Windows user). macOS: the token is in

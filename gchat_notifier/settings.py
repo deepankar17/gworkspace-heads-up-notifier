@@ -363,7 +363,16 @@ class SettingsWindow:
                 fn()
             except Exception:  # one bad step must not stop the window hearing from the others
                 log.exception("settings window step failed")
+        self._show_about_if_asked()
         self.root.after(100, self._run_later)
+
+    def _show_about_if_asked(self) -> None:
+        """The tray's About… while this window is open (another process): switch to About."""
+        try:
+            config.SHOW_ABOUT_FILE.unlink()
+        except OSError:  # not asked (or in use for a moment: the next round takes it)
+            return
+        self.tabs.select(self.about_tab)  # like a click: checks for updates if that is on
 
     def _about_shown(self, _event=None) -> None:
         if self.cfg["check_for_updates"] and self.tabs.select() == str(self.about_tab):
@@ -463,15 +472,18 @@ class SettingsWindow:
         self.root.destroy()
 
 
-def run_window(name: str, title: str, build) -> int:
+def run_window(name: str, title: str, build, tell_open=None) -> int:
     """Run one of the app's own windows (its own process): one copy at a time (a second start
-    brings the first forward), the bell as its icon. build(root) fills the Tk root."""
+    brings the first forward, after tell_open() if given), the bell as its icon. build(root) fills
+    the Tk root."""
     from PIL import ImageTk
 
     from .icons import app_icon
 
     instance = osutil.acquire_single_instance(name)
     if instance is None:  # already open: bring it forward
+        if tell_open:
+            tell_open()
         osutil.focus_existing(name, title)
         return 0
     root = tk.Tk()
@@ -486,5 +498,13 @@ def run_window(name: str, title: str, build) -> int:
 
 
 def run(cfg: dict, about: bool = False) -> int:
-    """about: open at the About tab (if Settings is open already, it comes forward as it is)."""
-    return run_window("Local\\gchat-notifier-settings", TITLE, lambda root: SettingsWindow(root, cfg, about))
+    """about: open at the About tab (if Settings is open already, it comes forward at About)."""
+    return run_window("Local\\gchat-notifier-settings", TITLE, lambda root: SettingsWindow(root, cfg, about),
+                      tell_open=_ask_open_window_for_about if about else None)
+
+
+def _ask_open_window_for_about() -> None:
+    try:
+        config.SHOW_ABOUT_FILE.touch()  # APP_DIR exists: the open window's process made it
+    except OSError as exc:  # it still comes forward, at the tab it shows
+        log.warning("could not ask the open Settings window for About: %s", exc)

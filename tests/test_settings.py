@@ -123,6 +123,18 @@ class LinkClientCommandTests(unittest.TestCase):
         app.assert_not_called()
         self.assertEqual(logging_to.call_args.args[1], cli.config.CLI_LOG_FILE)  # the tray's log is the tray's
 
+    def test_about_while_settings_is_open_asks_that_window_for_about(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "APP_DIR", Path(tmp)), \
+                mock.patch.object(config, "SHOW_ABOUT_FILE", Path(tmp) / "show-about"), \
+                mock.patch.object(settings.osutil, "acquire_single_instance", return_value=None), \
+                mock.patch.object(settings.osutil, "focus_existing") as focus:
+            self.assertEqual(settings.run({}), 0)  # Settings… : comes forward as it is
+            self.assertFalse(config.SHOW_ABOUT_FILE.exists())
+            self.assertEqual(settings.run({}, about=True), 0)  # About…
+            self.assertTrue(config.SHOW_ABOUT_FILE.exists())
+        self.assertEqual(focus.call_count, 2)
+
 
 class FormTests(unittest.TestCase):
     def test_round_trip_keeps_the_config(self):
@@ -189,6 +201,13 @@ class AboutTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("GCHAT_UI_TESTS") == "1", "opens a real window; set GCHAT_UI_TESTS=1")
 class SettingsWindowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()  # the window takes About… requests: never the real app's
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(config, "SHOW_ABOUT_FILE", Path(tmp.name) / "show-about")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_about_tab_shows_the_version_checks_and_updates_in_one_click(self):
         import time
         import tkinter as tk
@@ -253,6 +272,29 @@ class SettingsWindowTests(unittest.TestCase):
                         time.sleep(0.02)
                 self.assertEqual(window.update_label.cget("text"),  # not stuck on "Asking GitHub…"
                                  "Could not check for updates: something went wrong (ValueError).")
+            finally:
+                root.destroy()
+
+    def test_open_window_switches_to_about_when_the_tray_asks(self):
+        import time
+        import tkinter as tk
+
+        quiet = {**cfg(), "check_for_updates": False}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "SHOW_ABOUT_FILE", Path(tmp) / "show-about"), \
+                mock.patch("gchat_notifier.auth.load_credentials", return_value=None):
+            root = tk.Tk()
+            try:
+                window = settings.SettingsWindow(root, quiet)
+                root.update()
+                self.assertEqual(window.tabs.index("current"), 0)
+                config.SHOW_ABOUT_FILE.touch()  # the tray's About…, from another process
+                deadline = time.monotonic() + 5
+                while window.tabs.select() != str(window.about_tab) and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.02)
+                self.assertEqual(window.tabs.select(), str(window.about_tab))
+                self.assertFalse(config.SHOW_ABOUT_FILE.exists())  # taken: it does not switch again
             finally:
                 root.destroy()
 
