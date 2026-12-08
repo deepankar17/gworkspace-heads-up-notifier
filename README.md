@@ -118,6 +118,11 @@ entry and asks whether to start when you sign in.
 **The browser warns about the download.** In Chrome open the downloads list (Ctrl+J) and choose
 **Keep** (Edge: **⋯ → Keep → Show more → Keep anyway**).
 
+**"Smart App Control blocked an app that may be unsafe".** Windows 11's Smart App Control runs
+only apps it knows or that are code-signed, and has no "run anyway" for one app. Releases up to
+1.3.0 are not signed; signed releases are on the way. Until then, the only way is to turn Smart App
+Control off (Windows Security → App & browser control → Smart App Control settings).
+
 **"This app has been blocked" or the antivirus removes it.** Some company PCs only allow
 signed installers. Try these, in order:
 
@@ -494,6 +499,14 @@ zipped inside a one-file setup):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+To sign it (releases should be), have the code-signing certificate in your certificate store
+(Certum's SimplySign Desktop, connected) and pass its thumbprint; every unsigned `.exe`, `.dll`
+and `.pyd` of the app is signed, then the setup:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -SignThumbprint <thumbprint>
 ```
 
 Tests:

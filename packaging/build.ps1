@@ -7,8 +7,40 @@
   2. that folder zipped as the payload
   3. GWorkspaceHeadsUpNotifierSetup.exe (PyInstaller, one file) carrying the payload
   Needs the project's .venv with PyInstaller:  .venv\Scripts\python.exe -m pip install pyinstaller
+
+  Code signing (so Smart App Control and SmartScreen let it run): pass the code-signing
+  certificate's thumbprint. The certificate must be in your certificate store
+  (Cert:\CurrentUser\My) with its key; Certum's SimplySign Desktop puts it there while you are
+  connected. Every unsigned .exe, .dll and .pyd of the app is signed before it is zipped (Smart App
+  Control checks each file it loads, not only the one you start), then the setup.
+  Without a thumbprint the build is unsigned and says so.
+
+.PARAMETER SignThumbprint
+  Thumbprint of the code-signing certificate to sign with.
 #>
+param([string]$SignThumbprint)
 $ErrorActionPreference = 'Stop'
+$timestampServer = 'http://time.certum.pl'  # the signature stays valid after the certificate expires
+
+function Get-SigningCertificate([string]$thumbprint) {
+    if (-not $thumbprint) { return $null }
+    $thumbprint = ($thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()  # pasted with spaces is fine
+    $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object Thumbprint -eq $thumbprint
+    if (-not $cert) { throw "No code-signing certificate $thumbprint in Cert:\CurrentUser\My (is SimplySign Desktop connected?)" }
+    if (-not $cert.HasPrivateKey) { throw "Certificate $thumbprint has no private key here" }
+    return $cert
+}
+
+function Add-ReleaseSignature($cert, [string[]]$paths) {
+    foreach ($path in $paths) {
+        $result = Set-AuthenticodeSignature -FilePath $path -Certificate $cert -HashAlgorithm SHA256 `
+            -TimestampServer $timestampServer  # the signature as read back from the file
+        if ($result.Status -ne 'Valid') { throw "Signing $path failed: $($result.Status) $($result.StatusMessage)" }
+    }
+    Write-Host "  signed $($paths.Count) file(s)"
+}
+
+$signer = Get-SigningCertificate $SignThumbprint
 $root  = Split-Path -Parent $PSScriptRoot
 $py    = Join-Path $root '.venv\Scripts\python.exe'
 $build = Join-Path $root 'build'
@@ -39,6 +71,17 @@ if ($LASTEXITCODE) { throw 'icon failed' }
     --hidden-import pystray._win32 --hidden-import PIL.ImageTk `
     (Join-Path $PSScriptRoot 'app_main.py')
 if ($LASTEXITCODE) { throw 'PyInstaller (app) failed' }
+if ($signer) {
+    # Ours and the packages' own (Pillow, winrt...); Python's and Microsoft's are signed already.
+    $binaries = Get-ChildItem (Join-Path $build "app\$name") -Recurse -File -Include *.exe, *.dll, *.pyd
+    $unsigned = @($binaries | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -eq 'NotSigned' } |
+        ForEach-Object FullName)
+    Add-ReleaseSignature $signer $unsigned
+    # Any file Smart App Control would still refuse (a broken or untrusted signature) stops the release.
+    $bad = @($binaries | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' } |
+        ForEach-Object Name)
+    if ($bad) { throw "Not validly signed: $($bad -join ', ')" }
+}
 
 Write-Host '2/3 Payload'
 $payload = Join-Path $build 'payload.zip'
@@ -53,7 +96,14 @@ Write-Host '3/3 Setup'
     (Join-Path $PSScriptRoot 'setup_main.py')
 if ($LASTEXITCODE) { throw 'PyInstaller (setup) failed' }
 
-$setup = Get-Item (Join-Path $dist "${name}Setup.exe")
+$setupPath = Join-Path $dist "${name}Setup.exe"
+if ($signer) {
+    Add-ReleaseSignature $signer @($setupPath)
+    Write-Host "Signed by $($signer.Subject)"
+} else {
+    Write-Warning 'Not signed: Smart App Control will block it. Pass -SignThumbprint <thumbprint>.'
+}
+$setup = Get-Item $setupPath
 Write-Host ("Built {0} ({1:N1} MB)" -f $setup.FullName, ($setup.Length / 1MB))
 } finally {
     $env:PYTHONPATH = $oldPythonPath
